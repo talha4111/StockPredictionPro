@@ -26,6 +26,8 @@ In our verified live workflow (**Hy4 preview** orchestrating the local MCP tools
 
 *(See the [MCP Server Integration](#🔌-mcp-server-integration-workbuddy--mcp-clients) section below for full `mcp.json` setup.)*
 
+📖 **Full Developer Walkthrough:** [Weighing Conflicting MCP Tool Outputs in WorkBuddy (`MU` Example)](docs/workbuddy_mu_walkthrough.md)
+
 ---
 
 ## 🌍 Flagship Dual-Engine Overview (English)
