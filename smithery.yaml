@@ -1,0 +1,14 @@
+# Smithery configuration for StockPredictionPro Local Stdio MCP Server
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties: {}
+    required: []
+  commandFunction: |-
+    (config) => ({
+      command: 'python',
+      args: ['mcp_server.py'],
+      env: {}
+    })
+  exampleConfig: {}

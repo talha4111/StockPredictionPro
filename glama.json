@@ -1,0 +1,29 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "maintainers": [
+    "talha4111"
+  ],
+  "name": "stockpredictionpro-quant",
+  "version": "1.1.0",
+  "description": "Quantitative equity MCP server exposing live US & BIST (.IS) technicals, Dip-Hunter staged entry zones, 15-day Triple-Barrier ML probabilities, earnings sell-the-news guardrails, macro regime (VIX/SPY/SMH), and FIFO lot tracking.",
+  "type": "mcp_server",
+  "status": "active",
+  "transport": [
+    "stdio"
+  ],
+  "keywords": [
+    "finance",
+    "stocks",
+    "quant",
+    "equities",
+    "earnings",
+    "mcp-server",
+    "python"
+  ],
+  "tools": [
+    "get_stock_quant_snapshot",
+    "check_earnings_catalyst",
+    "inspect_fifo_lots",
+    "get_market_regime"
+  ]
+}

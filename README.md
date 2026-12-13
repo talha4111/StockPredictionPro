@@ -61,16 +61,22 @@ An **11-page Streamlit FinTech & Quant Platform** for US equities (`NVDA`, `MU`,
 
 ---
 
-## 🔌 MCP Server Integration (WorkBuddy & MCP Clients)
+## 🔌 MCP Server Integration (WorkBuddy, Cline, Cursor & Claude Desktop)
 
-`StockPredictionPro` includes a local `stdio` JSON-RPC 2.0 **MCP Server** ([`mcp_server.py`](mcp_server.py)) exposing 4 live quantitative tools. It has been tested live with **Tencent WorkBuddy (Hy4 preview)** and follows the standard `stdio` MCP schema compatible with other MCP clients such as Claude Desktop and Cursor:
+`StockPredictionPro` includes a read-only local `stdio` JSON-RPC 2.0 **MCP Server** ([`mcp_server.py`](mcp_server.py), manifest in [`smithery.yaml`](smithery.yaml) and [`glama.json`](glama.json)) exposing 4 live quantitative tools. All 4 tools carry standard MCP `ToolAnnotations` (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`) and have been tested live with **Tencent WorkBuddy (Hy4 preview)** as well as standard MCP clients (**Cline**, **Cursor**, **Claude Desktop**):
 
-| MCP Tool Name | Description |
-| :--- | :--- |
-| `get_stock_quant_snapshot` | Live quote, technicals (`SMA20/50/200`, `RSI14`, Fib levels), 8-gate Dip Hunter zones, 15-day Triple-Barrier AI win/stop odds, active security gates, news shock status, and drawdown diagnosis. |
-| `check_earnings_catalyst` | Pre-trade earnings guardrail (`SAFE_WINDOW` / `CAUTION_HALF_SIZE` / `BLOCK_NEW_FULL_SIZE`), days-to-earnings, and historical 8-quarter sell-the-news rate. |
-| `inspect_fifo_lots` | Per-lot FIFO cost basis, USD vs. TRY unrealized PnL, and tax/trimming awareness. |
-| `get_market_regime` | Real-time macro regime classification (`SPY`, `SMH`, `VIX`, `10Y Yield`) and position-sizing posture. |
+| MCP Tool Name | Safety Hints | Description |
+| :--- | :---: | :--- |
+| `get_stock_quant_snapshot` | `readOnly` · `idempotent` | Live quote, technicals (`SMA20/50/200`, `RSI14`, Fib levels), 8-gate Dip Hunter zones, 15-day Triple-Barrier AI win/stop odds, active security gates, news shock status, and drawdown diagnosis. |
+| `check_earnings_catalyst` | `readOnly` · `idempotent` | Pre-trade earnings guardrail (`SAFE_WINDOW` / `CAUTION_HALF_SIZE` / `BLOCK_NEW_FULL_SIZE`), days-to-earnings, and historical 8-quarter sell-the-news rate. |
+| `inspect_fifo_lots` | `readOnly` · `idempotent` | Per-lot FIFO cost basis, USD vs. TRY unrealized PnL, and tax/trimming awareness. |
+| `get_market_regime` | `readOnly` · `idempotent` | Real-time macro regime classification (`SPY`, `SMH`, `VIX`, `10Y Yield`) and position-sizing posture. |
+
+```bash
+git clone https://github.com/talha4111/StockPredictionPro.git
+cd StockPredictionPro
+pip install -r requirements.txt
+```
 
 ```json
 {

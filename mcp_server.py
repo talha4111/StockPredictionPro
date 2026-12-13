@@ -27,12 +27,20 @@ if PROJECT_ROOT not in sys.path:
 
 SERVER_INFO = {
     "name": "stockpredictionpro-quant",
-    "version": "1.0.0",
+    "version": "1.1.0",
+}
+
+_READ_ONLY_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": True,
 }
 
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_stock_quant_snapshot",
+        "title": "Get Stock Quant Snapshot",
         "description": (
             "Fetch live stock quote, moving averages (SMA20/50/200), Dip Hunter staged "
             "entry zones (zone1/zone2/stop/targets), 15-day Triple-Barrier AI win vs. "
@@ -48,9 +56,14 @@ TOOLS: list[dict[str, Any]] = [
             },
             "required": ["symbol"],
         },
+        "annotations": {
+            "title": "Stock Quant & Dip-Hunter Snapshot",
+            **_READ_ONLY_ANNOTATIONS,
+        },
     },
     {
         "name": "check_earnings_catalyst",
+        "title": "Check Earnings Catalyst Guardrail",
         "description": (
             "Pre-trade earnings guardrail: returns days until next earnings report, "
             "pre-earnings 15-day runup, historical average post-earnings 1-day move, and "
@@ -66,9 +79,14 @@ TOOLS: list[dict[str, Any]] = [
             },
             "required": ["symbol"],
         },
+        "annotations": {
+            "title": "Earnings Catalyst & Sell-the-News Audit",
+            **_READ_ONLY_ANNOTATIONS,
+        },
     },
     {
         "name": "inspect_fifo_lots",
+        "title": "Inspect Portfolio FIFO Lots",
         "description": (
             "Inspect per-lot FIFO cost basis, unrealized PnL, and tax/trimming awareness "
             "for held positions in the portfolio (instead of aggregate average cost only)."
@@ -82,9 +100,14 @@ TOOLS: list[dict[str, Any]] = [
                 }
             },
         },
+        "annotations": {
+            "title": "Per-Lot FIFO Tax & Cost Basis Inspector",
+            **_READ_ONLY_ANNOTATIONS,
+        },
     },
     {
         "name": "get_market_regime",
+        "title": "Get Macro Market Regime",
         "description": (
             "Return current macro market regime, VIX fear gauge, and risk posture "
             "for sizing decisions."
@@ -92,6 +115,10 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {},
+        },
+        "annotations": {
+            "title": "Macro Regime & VIX Risk Filter",
+            **_READ_ONLY_ANNOTATIONS,
         },
     },
 ]
