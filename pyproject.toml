@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stockpredictionpro-quant"
+version = "1.1.0"
+description = "Read-only quantitative equity research MCP server exposing live US & BIST (.IS) technicals, Dip-Hunter staged zones, 15-day Triple-Barrier ML probabilities, earnings guardrails, macro regime, and FIFO lot tracking."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Talha Gürler" }
+]
+keywords = ["mcp", "mcp-server", "finance", "quant", "equities", "trading", "machine-learning"]
+dependencies = [
+  "pandas>=2.2.0",
+  "numpy>=2.0.0",
+  "scipy>=1.13.0",
+  "scikit-learn>=1.5.0",
+  "xgboost>=2.0.0",
+  "yfinance>=0.2.40",
+  "requests>=2.31.0",
+  "beautifulsoup4>=4.12.0",
+  "streamlit>=1.38.0",
+  "plotly>=5.22.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/talha4111/StockPredictionPro"
+Repository = "https://github.com/talha4111/StockPredictionPro"
+Documentation = "https://github.com/talha4111/StockPredictionPro/blob/main/docs/workbuddy_mu_walkthrough.md"
+
+[project.scripts]
+stockpredictionpro-mcp = "mcp_server:main"
