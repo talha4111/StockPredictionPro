@@ -4,7 +4,8 @@
 
   [![Live App](https://img.shields.io/badge/Streamlit_Cloud-Live_Platform-FF4B4B?logo=streamlit&logoColor=white)](https://stockpredictionpro-fejhzqeqvphuetsafqnun.streamlit.app)
   [![Python Version](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
-  [![MCP Compatible](https://img.shields.io/badge/MCP-Stdio_Server_Ready-7C3AED)](#🔌-mcp-server-integration-workbuddy--mcp-clients)
+  [![MCP Compatible](https://img.shields.io/badge/MCP-Stdio_Server_Ready-7C3AED)](#🔌-mcp-server-integration-workbuddy-cline-cursor--claude-desktop)
+  [![Glama MCP Server](https://glama.ai/mcp/servers/talha4111/StockPredictionPro/badges/score.svg)](https://glama.ai/mcp/servers/talha4111/StockPredictionPro)
   [![Security](https://img.shields.io/badge/Security-PBKDF2_%2B_TOTP_2FA_%2B_WAF-0D9488)](#🔐-enterprise-security--architecture)
   [![License](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 </div>
@@ -71,6 +72,12 @@ An **11-page Streamlit FinTech & Quant Platform** for US equities (`NVDA`, `MU`,
 | `check_earnings_catalyst` | `readOnly` · `idempotent` | Pre-trade earnings guardrail (`SAFE_WINDOW` / `CAUTION_HALF_SIZE` / `BLOCK_NEW_FULL_SIZE`), days-to-earnings, and historical 8-quarter sell-the-news rate. |
 | `inspect_fifo_lots` | `readOnly` · `idempotent` | Per-lot FIFO cost basis, USD vs. TRY unrealized PnL, and tax/trimming awareness. |
 | `get_market_regime` | `readOnly` · `idempotent` | Real-time macro regime classification (`SPY`, `SMH`, `VIX`, `10Y Yield`) and position-sizing posture. |
+
+<a href="https://glama.ai/mcp/servers/talha4111/StockPredictionPro">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/talha4111/StockPredictionPro/badge" alt="stockpredictionpro-quant MCP server" />
+</a>
+
+Listed on **[Glama MCP Directory](https://glama.ai/mcp/servers/talha4111/StockPredictionPro)** — browse all 4 tool schemas, inspect the automated quality/safety score, or test it directly using the [Glama MCP Inspector](https://glama.ai/mcp/inspector).
 
 ```bash
 git clone https://github.com/talha4111/StockPredictionPro.git
