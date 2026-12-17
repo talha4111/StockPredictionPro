@@ -2,13 +2,15 @@
   <h1>🚀 StockPredictionPro & QuantBot — Dual-Engine AI Quant Platform (+ MCP Server)</h1>
   <p><strong>Engine 1: Crypto Futures Microstructure XGBoost Execution · Engine 2: Institutional Equity Factor (v3.1), 6-Layer Unified Verdict, Live News Shock Veto, Triple-Barrier ML & Model Context Protocol (MCP) Server</strong></p>
 
-  [![Live App](https://img.shields.io/badge/Streamlit_Cloud-Live_Platform-FF4B4B?logo=streamlit&logoColor=white)](https://stockpredictionpro-fejhzqeqvphuetsafqnun.streamlit.app)
-  [![Python Version](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
-  [![MCP Compatible](https://img.shields.io/badge/MCP-Stdio_Server_Ready-7C3AED)](#🔌-mcp-server-integration-workbuddy-cline-cursor--claude-desktop)
-  [![Glama MCP Server](https://glama.ai/mcp/servers/talha4111/StockPredictionPro/badges/score.svg)](https://glama.ai/mcp/servers/talha4111/StockPredictionPro)
-  [![Tencent Cloud Showcase](https://img.shields.io/badge/Tencent_Cloud-Official_WorkBuddy_Showcase-0052D9)](https://www.tencentcloud.com/act/pro/workbuddy-builder-showcase?lang=en#wb-github)
-  [![Security](https://img.shields.io/badge/Security-PBKDF2_%2B_TOTP_2FA_%2B_WAF-0D9488)](#🔐-enterprise-security--architecture)
-  [![License](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
+  <p>
+    <a href="https://stockpredictionpro-fejhzqeqvphuetsafqnun.streamlit.app"><img src="https://img.shields.io/badge/Streamlit_Cloud-Live_Platform-FF4B4B?logo=streamlit&logoColor=white" height="20" alt="Live App" /></a>
+    <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" height="20" alt="Python Version" /></a>
+    <a href="#🔌-mcp-server-integration-workbuddy-cline-cursor--claude-desktop"><img src="https://img.shields.io/badge/MCP-Stdio_Server_Ready-7C3AED" height="20" alt="MCP Compatible" /></a>
+    <a href="https://glama.ai/mcp/servers/talha4111/StockPredictionPro"><img src="https://glama.ai/mcp/servers/talha4111/StockPredictionPro/badges/score.svg" height="20" alt="Glama MCP Server" /></a>
+    <a href="https://www.tencentcloud.com/act/pro/workbuddy-builder-showcase?lang=en#wb-github"><img src="https://img.shields.io/badge/Tencent_Cloud-Official_WorkBuddy_Showcase-0052D9" height="20" alt="Tencent Cloud Showcase" /></a>
+    <a href="#🔐-enterprise-security--architecture"><img src="https://img.shields.io/badge/Security-PBKDF2_%2B_TOTP_2FA_%2B_WAF-0D9488" height="20" alt="Security" /></a>
+    <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-22C55E" height="20" alt="License MIT" /></a>
+  </p>
 </div>
 
 ---
