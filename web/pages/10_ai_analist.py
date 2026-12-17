@@ -404,7 +404,7 @@ with tab_settings:
 
     if has_cloud_key:
         active_prov_label = (
-            f"Google Gemini ({ai_cfg.get('gemini_model', 'gemini-2.5-flash')})"
+            f"Google Gemini ({ai_cfg.get('gemini_model', 'gemini-3.8-flash')})"
             if ai_cfg.get("gemini_api_key")
             else (
                 f"Groq ({ai_cfg.get('groq_model', 'llama-3.3-70b-versatile')})"
@@ -422,8 +422,10 @@ with tab_settings:
             "tespit edip canlı verilerle yanıtlamaktadır. İstersen aşağıdan ücretsiz **Google Gemini** veya **Groq** anahtarı da ekleyebilirsin."
         )
 
-    gem_models = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
-    saved_gem_model = ai_cfg.get("gemini_model", "gemini-2.5-flash")
+    gem_models = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-pro"]
+    saved_gem_model = ai_cfg.get("gemini_model", "gemini-3.8-flash")
+    if saved_gem_model and saved_gem_model not in gem_models:
+        gem_models.insert(0, saved_gem_model)
     gem_idx = gem_models.index(saved_gem_model) if saved_gem_model in gem_models else 0
 
     groq_models = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
@@ -441,7 +443,7 @@ with tab_settings:
             index=["auto", "gemini", "groq", "openai"].index(ai_cfg.get("provider", "auto")) if ai_cfg.get("provider") in ["auto", "gemini", "groq", "openai"] else 0,
             format_func=lambda x: {
                 "auto": "🔄 Otomatik (Anahtar Varsa Bulut LLM + Canlı Quant, Yoksa Soru Odaklı Quant Motoru)",
-                "gemini": "✨ Google Gemini (2.5 Flash / Pro) + Canlı Quant Telemetri",
+                "gemini": "✨ Google Gemini (3.8 Flash / 4 Hydrogen) + Canlı Quant Telemetri",
                 "groq": "⚡ Groq (Llama-3.3-70B Versatile) + Canlı Quant Telemetri",
                 "openai": "🧠 OpenAI (GPT-4o) + Canlı Quant Telemetri",
             }[x],

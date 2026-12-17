@@ -508,12 +508,20 @@ def _clean_api_key(val: Any) -> str:
     return s
 
 
+_DEFAULT_GEMINI_MODELS = [
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-4-hydrogen",
+    "gemini-2.5-flash",
+]
+
+
 def load_ai_provider_config() -> dict:
     """Kullanıcının API anahtarı ve model tercihlerini yükler."""
     cfg = {
         "provider": "auto",  # auto, gemini, groq, openai
         "gemini_api_key": "",
-        "gemini_model": "gemini-2.5-flash",
+        "gemini_model": "gemini-3.8-flash",
         "groq_api_key": "",
         "groq_model": "llama-3.3-70b-versatile",
         "openai_api_key": "",
@@ -588,12 +596,74 @@ def save_ai_provider_config(new_cfg: dict):
 
 
 def _gemini_endpoints_for_key(key: str, model: str) -> list[tuple[str, str]]:
-    """Anahtar tipine göre (AQ. = Vertex AI Express, AIza = Google AI Studio) uygun uç noktaları döner."""
-    vertex = ("Vertex AI Express", f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent")
+    """Anahtar tipine göre (Google AI Studio + Vertex AI Express) uygun uç noktaları döner."""
     studio = ("Google AI Studio", f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+    vertex = ("Vertex AI Express", f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent")
     if key.startswith("AQ."):
-        return [vertex, studio]
+        return [studio, vertex]
     return [studio]
+
+
+def _extract_suggested_gemini_model(err_text: str) -> str:
+    """Google 404 mesajındaki 'use models/...' önerisini yakalar."""
+    m = re.search(r"use\s+models/([A-Za-z0-9_.\-]+)", err_text or "")
+    return m.group(1).strip().rstrip(".") if m else ""
+
+
+def _discover_gemini_models(key: str) -> list[str]:
+    """Google AI Studio ListModels ucundan generateContent destekleyen aktif modelleri çeker."""
+    try:
+        r = requests.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": key},
+            timeout=8,
+        )
+        if r.status_code != 200:
+            return []
+        raw_models = r.json().get("models", [])
+        candidates: list[str] = []
+        skip_kw = ("embedding", "imagen", "veo", "tts", "audio", "aqa", "robotics", "computer-use")
+        for item in raw_models:
+            if "generateContent" not in (item.get("supportedGenerationMethods") or []):
+                continue
+            mid = str(item.get("name", "")).replace("models/", "").strip()
+            low = mid.lower()
+            if not mid or any(sk in low for sk in skip_kw):
+                continue
+            candidates.append(mid)
+
+        def _rank(name: str) -> tuple[int, str]:
+            low = name.lower()
+            if "3.8-flash" in low:
+                return (0, name)
+            if "3.5-flash" in low:
+                return (1, name)
+            if "4-hydrogen" in low or "flash" in low:
+                return (2, name)
+            if "gemini-4" in low or "gemini-3" in low:
+                return (3, name)
+            return (4, name)
+
+        return sorted(candidates, key=_rank)
+    except Exception:
+        return []
+
+
+def _persist_working_gemini_model(cfg: dict, working_model: str):
+    """Başarılı yedek modeli yapılandırmaya kaydeder ki sonraki mesajlarda 404 tekrar etmesin."""
+    if not working_model or cfg.get("gemini_model") == working_model:
+        return
+    cfg["gemini_model"] = working_model
+    save_ai_provider_config(cfg)
+
+
+def _initial_gemini_models(chosen_model: str) -> list[str]:
+    out: list[str] = []
+    for m in [chosen_model, *_DEFAULT_GEMINI_MODELS]:
+        m_clean = str(m or "").strip()
+        if m_clean and m_clean not in out:
+            out.append(m_clean)
+    return out
 
 
 def test_ai_provider_connection(cfg: dict) -> tuple[bool, str]:
@@ -602,42 +672,52 @@ def test_ai_provider_connection(cfg: dict) -> tuple[bool, str]:
 
     if provider in ("auto", "gemini") and _clean_api_key(cfg.get("gemini_api_key")):
         key = _clean_api_key(cfg["gemini_api_key"])
-        chosen_model = cfg.get("gemini_model", "gemini-2.5-flash").strip()
-        models_to_try = []
-        for m in [chosen_model, "gemini-2.5-flash", "gemini-2.0-flash"]:
-            if m and m not in models_to_try:
-                models_to_try.append(m)
+        chosen_model = cfg.get("gemini_model", "gemini-3.8-flash").strip()
+        queue = _initial_gemini_models(chosen_model)
 
         headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
         body = {
             "contents": [{"role": "user", "parts": [{"text": "OK"}]}],
             "generationConfig": {"maxOutputTokens": 10},
         }
+        tried: set[str] = set()
+        discovered_done = False
+        err_notes: list[str] = []
         last_code = 0
-        last_err = ""
-        all_auth_failed = True
-        attempted = 0
-        for m in models_to_try:
+
+        idx = 0
+        while idx < len(queue):
+            m = queue[idx]
+            idx += 1
+            if m in tried:
+                continue
+            tried.add(m)
+
             for ep_label, url in _gemini_endpoints_for_key(key, m):
-                attempted += 1
                 try:
                     r = requests.post(url, headers=headers, json=body, timeout=10)
                     last_code = r.status_code
                     if r.status_code == 200:
                         if m != chosen_model:
-                            cfg["gemini_model"] = m
-                            save_ai_provider_config(cfg)
+                            _persist_working_gemini_model(cfg, m)
                             return True, f"✅ Google Gemini ({ep_label}) Doğrulandı! Otomatik olarak **`{m}`** modeline geçildi ve aktif edildi."
                         return True, f"✅ Google Gemini ({ep_label}) Anahtarı Doğrulandı ve **`{m}`** modeliyle aktif edildi!"
-                    last_err = r.text[:160]
-                    if r.status_code not in (401, 403):
-                        all_auth_failed = False
+                    err_txt = r.text[:220]
+                    err_notes.append(f"{m} ({r.status_code})")
+                    suggested = _extract_suggested_gemini_model(err_txt)
+                    if suggested and suggested not in tried and suggested not in queue[idx:]:
+                        queue.insert(idx, suggested)
                 except Exception as e:
-                    all_auth_failed = False
                     return False, f"⚠️ Bağlantı testi sırasında ağ hatası oluştu: {e}"
-        if attempted > 0 and all_auth_failed:
-            _FAILED_LLM_KEYS.add(key)
-        return False, f"⚠️ Google Gemini API doğrulanamadı (HTTP {last_code}): {last_err}"
+
+            if idx >= len(queue) and not discovered_done:
+                discovered_done = True
+                for dm in _discover_gemini_models(key):
+                    if dm not in tried and dm not in queue:
+                        queue.append(dm)
+
+        summary = ", ".join(err_notes[:4])
+        return False, f"⚠️ Google Gemini API doğrulanamadı (Son HTTP {last_code} · Denenenler: {summary}). İstersen Groq veya geçerli bir Gemini anahtarı deneyebilirsin."
 
     if provider in ("auto", "groq") and cfg.get("groq_api_key"):
         key = cfg["groq_api_key"].strip()
@@ -2648,24 +2728,26 @@ def _run_gemini_agent(
     status_callback=None,
 ) -> tuple[str | None, str, str]:
     key = _clean_api_key(cfg.get("gemini_api_key"))
-    if not key or key in _FAILED_LLM_KEYS:
-        return None, "", "Gemini API anahtarı tanımlı veya geçerli değil."
+    if not key:
+        return None, "", "Gemini API anahtarı tanımlı değil."
 
-    preferred_model = cfg.get("gemini_model", "gemini-2.5-flash").strip()
-    models_to_try = []
-    for m in [preferred_model, "gemini-2.5-flash", "gemini-2.0-flash"]:
-        if m and m not in models_to_try:
-            models_to_try.append(m)
-
+    preferred_model = cfg.get("gemini_model", "gemini-3.8-flash").strip()
+    queue = _initial_gemini_models(preferred_model)
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
     tools_payload = _gemini_tools_payload()
     last_err = ""
-    all_auth_failed = True
-    attempted = 0
+    tried: set[str] = set()
+    discovered_done = False
 
-    for model in models_to_try:
+    idx = 0
+    while idx < len(queue):
+        model = queue[idx]
+        idx += 1
+        if model in tried:
+            continue
+        tried.add(model)
+
         for ep_label, url in _gemini_endpoints_for_key(key, model):
-            attempted += 1
             contents = _build_gemini_contents(prior_messages, user_query)
 
             for _round in range(4):
@@ -2678,19 +2760,21 @@ def _run_gemini_agent(
                 try:
                     r = requests.post(url, headers=headers, json=body, timeout=30)
                 except Exception as exc:
-                    all_auth_failed = False
                     last_err = f"Gemini ağ hatası ({model} · {ep_label}): {exc}"
                     break
 
                 if r.status_code in (401, 403):
                     last_err = f"Gemini API {r.status_code} ({model} · {ep_label}): {r.text[:160]}"
                     break
-                all_auth_failed = False
                 if r.status_code == 429:
                     last_err = f"Gemini API 429 ({model} · {ep_label}): Kota / istek limiti aşıldı."
                     break
                 if r.status_code != 200:
-                    last_err = f"Gemini API {r.status_code} ({model} · {ep_label}): {r.text[:180]}"
+                    err_txt = r.text[:220]
+                    last_err = f"Gemini API {r.status_code} ({model} · {ep_label}): {err_txt}"
+                    suggested = _extract_suggested_gemini_model(err_txt)
+                    if suggested and suggested not in tried and suggested not in queue[idx:]:
+                        queue.insert(idx, suggested)
                     break
 
                 resp_json = r.json()
@@ -2701,11 +2785,13 @@ def _run_gemini_agent(
 
                 cand_content = candidates[0].get("content") or {}
                 parts = cand_content.get("parts") or []
-                fn_calls = [(idx, p["functionCall"]) for idx, p in enumerate(parts) if "functionCall" in p]
+                fn_calls = [(i_p, p["functionCall"]) for i_p, p in enumerate(parts) if "functionCall" in p]
 
                 if not fn_calls:
                     text = "".join(p.get("text", "") for p in parts if isinstance(p.get("text"), str)).strip()
                     if text:
+                        if model != preferred_model:
+                            _persist_working_gemini_model(cfg, model)
                         return text, f"Google Gemini ({model} · {ep_label}) · Ajan Modu", ""
                     last_err = f"Gemini ({model} · {ep_label}) metin üretmedi."
                     break
@@ -2716,38 +2802,41 @@ def _run_gemini_agent(
                 # Araç çağrılarını çalıştır (birden fazlaysa paralel)
                 results_map: dict[int, tuple[str, dict[str, Any]]] = {}
                 if len(fn_calls) == 1:
-                    idx, fc = fn_calls[0]
+                    i_p, fc = fn_calls[0]
                     fname = fc.get("name", "")
                     fargs = fc.get("args") or {}
-                    results_map[idx] = (fname, _execute_agent_tool(fname, fargs, state, status_callback=status_callback))
+                    results_map[i_p] = (fname, _execute_agent_tool(fname, fargs, state, status_callback=status_callback))
                 else:
                     with ThreadPoolExecutor(max_workers=min(4, len(fn_calls))) as pool:
                         fut_map = {
-                            idx: (
+                            i_p: (
                                 fc.get("name", ""),
                                 pool.submit(_execute_agent_tool, fc.get("name", ""), fc.get("args") or {}, state, status_callback),
                             )
-                            for idx, fc in fn_calls
+                            for i_p, fc in fn_calls
                         }
-                        for idx, (fname, fut) in fut_map.items():
+                        for i_p, (fname, fut) in fut_map.items():
                             try:
-                                results_map[idx] = (fname, fut.result(timeout=35))
+                                results_map[i_p] = (fname, fut.result(timeout=35))
                             except Exception as exc:
-                                results_map[idx] = (fname, {"error": str(exc)})
+                                results_map[i_p] = (fname, {"error": str(exc)})
 
                 fn_resp_parts = [
                     {
                         "functionResponse": {
-                            "name": results_map[idx][0],
-                            "response": {"result": results_map[idx][1]},
+                            "name": results_map[i_p][0],
+                            "response": {"result": results_map[i_p][1]},
                         }
                     }
-                    for idx, _ in fn_calls
+                    for i_p, _ in fn_calls
                 ]
                 contents.append({"role": "user", "parts": fn_resp_parts})
 
-    if attempted > 0 and all_auth_failed:
-        _FAILED_LLM_KEYS.add(key)
+        if idx >= len(queue) and not discovered_done:
+            discovered_done = True
+            for dm in _discover_gemini_models(key):
+                if dm not in tried and dm not in queue:
+                    queue.append(dm)
 
     return None, "", last_err
 
@@ -2764,8 +2853,8 @@ def _run_openai_compat_agent(
     status_callback=None,
 ) -> tuple[str | None, str, str]:
     key = _clean_api_key(key)
-    if not key or key in _FAILED_LLM_KEYS:
-        return None, "", f"{provider_name} API anahtarı tanımlı veya geçerli değil."
+    if not key:
+        return None, "", f"{provider_name} API anahtarı tanımlı değil."
 
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     messages = _build_openai_messages(sys_prompt, prior_messages, user_query)
