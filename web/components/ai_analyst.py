@@ -587,40 +587,57 @@ def save_ai_provider_config(new_cfg: dict):
         pass
 
 
+def _gemini_endpoints_for_key(key: str, model: str) -> list[tuple[str, str]]:
+    """Anahtar tipine göre (AQ. = Vertex AI Express, AIza = Google AI Studio) uygun uç noktaları döner."""
+    vertex = ("Vertex AI Express", f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent")
+    studio = ("Google AI Studio", f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+    if key.startswith("AQ."):
+        return [vertex, studio]
+    return [studio]
+
+
 def test_ai_provider_connection(cfg: dict) -> tuple[bool, str]:
     """Kaydedilen API anahtarını canlı test eder ve kullanıcıya net durum raporu döner."""
     provider = cfg.get("provider", "auto")
 
-    if provider in ("auto", "gemini") and cfg.get("gemini_api_key"):
-        key = cfg["gemini_api_key"].strip()
+    if provider in ("auto", "gemini") and _clean_api_key(cfg.get("gemini_api_key")):
+        key = _clean_api_key(cfg["gemini_api_key"])
         chosen_model = cfg.get("gemini_model", "gemini-2.5-flash").strip()
         models_to_try = []
         for m in [chosen_model, "gemini-2.5-flash", "gemini-2.0-flash"]:
             if m and m not in models_to_try:
                 models_to_try.append(m)
 
+        headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": "OK"}]}],
+            "generationConfig": {"maxOutputTokens": 10},
+        }
         last_code = 0
+        last_err = ""
+        all_auth_failed = True
+        attempted = 0
         for m in models_to_try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}"
-            body = {
-                "contents": [{"role": "user", "parts": [{"text": "OK"}]}],
-                "generationConfig": {"maxOutputTokens": 10},
-            }
-            try:
-                r = requests.post(url, json=body, timeout=10)
-                last_code = r.status_code
-                if r.status_code == 200:
-                    if m != chosen_model:
-                        cfg["gemini_model"] = m
-                        save_ai_provider_config(cfg)
-                        return True, f"✅ Google Gemini API Anahtarı Doğrulandı! (`{chosen_model}` ücretsiz kota sınırında olduğu için otomatik olarak en hızlı **`{m}`** modeline geçildi ve aktif edildi)."
-                    return True, f"✅ Google Gemini API Anahtarı Doğrulandı ve **`{m}`** modeliyle aktif edildi! Artık **💬 Uzman Analist Masası** sekmesinden sorularını sorabilirsin."
-                elif r.status_code in (400, 401, 403):
-                    _FAILED_LLM_KEYS.add(key)
-                    return False, f"⚠️ Girilen Google Gemini API anahtarı geçersiz veya yetkisiz görünüyor (HTTP {r.status_code}). Lütfen aistudio.google.com üzerinden aldığın `AIza...` ile başlayan anahtarı kontrol et."
-            except Exception as e:
-                return False, f"⚠️ Bağlantı testi sırasında ağ hatası oluştu: {e}"
-        return False, f"⚠️ Google Gemini API yanıt vermedi (HTTP {last_code}). Sistem otomatik olarak Yerleşik Kurumsal Quant Motoru ile kesintisiz çalışmaya devam edecek."
+            for ep_label, url in _gemini_endpoints_for_key(key, m):
+                attempted += 1
+                try:
+                    r = requests.post(url, headers=headers, json=body, timeout=10)
+                    last_code = r.status_code
+                    if r.status_code == 200:
+                        if m != chosen_model:
+                            cfg["gemini_model"] = m
+                            save_ai_provider_config(cfg)
+                            return True, f"✅ Google Gemini ({ep_label}) Doğrulandı! Otomatik olarak **`{m}`** modeline geçildi ve aktif edildi."
+                        return True, f"✅ Google Gemini ({ep_label}) Anahtarı Doğrulandı ve **`{m}`** modeliyle aktif edildi!"
+                    last_err = r.text[:160]
+                    if r.status_code not in (401, 403):
+                        all_auth_failed = False
+                except Exception as e:
+                    all_auth_failed = False
+                    return False, f"⚠️ Bağlantı testi sırasında ağ hatası oluştu: {e}"
+        if attempted > 0 and all_auth_failed:
+            _FAILED_LLM_KEYS.add(key)
+        return False, f"⚠️ Google Gemini API doğrulanamadı (HTTP {last_code}): {last_err}"
 
     if provider in ("auto", "groq") and cfg.get("groq_api_key"):
         key = cfg["groq_api_key"].strip()
@@ -2400,7 +2417,7 @@ def _schema_to_gemini(schema: dict[str, Any]) -> dict[str, Any]:
 
 def _gemini_tools_payload() -> list[dict[str, Any]]:
     return [{
-        "function_declarations": [
+        "functionDeclarations": [
             {
                 "name": spec["name"],
                 "description": spec["description"],
@@ -2640,94 +2657,97 @@ def _run_gemini_agent(
         if m and m not in models_to_try:
             models_to_try.append(m)
 
+    headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
     tools_payload = _gemini_tools_payload()
     last_err = ""
+    all_auth_failed = True
+    attempted = 0
 
     for model in models_to_try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-        contents = _build_gemini_contents(prior_messages, user_query)
-        model_failed_auth = False
+        for ep_label, url in _gemini_endpoints_for_key(key, model):
+            attempted += 1
+            contents = _build_gemini_contents(prior_messages, user_query)
 
-        for _round in range(4):
-            body = {
-                "system_instruction": {"parts": [{"text": sys_prompt}]},
-                "contents": contents,
-                "tools": tools_payload,
-                "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096},
-            }
-            try:
-                r = requests.post(url, json=body, timeout=30)
-            except Exception as exc:
-                last_err = f"Gemini ağ hatası ({model}): {exc}"
-                break
-
-            if r.status_code in (401, 403):
-                _FAILED_LLM_KEYS.add(key)
-                last_err = f"Gemini API {r.status_code}: Geçersiz veya yetkisiz anahtar."
-                model_failed_auth = True
-                break
-            if r.status_code == 429:
-                last_err = f"Gemini API 429 ({model}): Kota / istek limiti aşıldı."
-                break
-            if r.status_code != 200:
-                last_err = f"Gemini API {r.status_code} ({model}): {r.text[:180]}"
-                break
-
-            resp_json = r.json()
-            candidates = resp_json.get("candidates", [])
-            if not candidates:
-                last_err = f"Gemini ({model}) boş yanıt döndürdü."
-                break
-
-            cand_content = candidates[0].get("content") or {}
-            parts = cand_content.get("parts") or []
-            fn_calls = [(idx, p["functionCall"]) for idx, p in enumerate(parts) if "functionCall" in p]
-
-            if not fn_calls:
-                text = "".join(p.get("text", "") for p in parts if isinstance(p.get("text"), str)).strip()
-                if text:
-                    return text, f"Google Gemini ({model}) · Ajan Modu", ""
-                last_err = f"Gemini ({model}) metin üretmedi."
-                break
-
-            # Gemini'nin döndürdüğü tüm part'ları (thoughtSignature vb. dahil) birebir koruyarak geçmişe ekle
-            contents.append({"role": cand_content.get("role", "model"), "parts": parts})
-
-            # Araç çağrılarını çalıştır (birden fazlaysa paralel)
-            results_map: dict[int, tuple[str, dict[str, Any]]] = {}
-            if len(fn_calls) == 1:
-                idx, fc = fn_calls[0]
-                fname = fc.get("name", "")
-                fargs = fc.get("args") or {}
-                results_map[idx] = (fname, _execute_agent_tool(fname, fargs, state, status_callback=status_callback))
-            else:
-                with ThreadPoolExecutor(max_workers=min(4, len(fn_calls))) as pool:
-                    fut_map = {
-                        idx: (
-                            fc.get("name", ""),
-                            pool.submit(_execute_agent_tool, fc.get("name", ""), fc.get("args") or {}, state, status_callback),
-                        )
-                        for idx, fc in fn_calls
-                    }
-                    for idx, (fname, fut) in fut_map.items():
-                        try:
-                            results_map[idx] = (fname, fut.result(timeout=35))
-                        except Exception as exc:
-                            results_map[idx] = (fname, {"error": str(exc)})
-
-            fn_resp_parts = [
-                {
-                    "functionResponse": {
-                        "name": results_map[idx][0],
-                        "response": {"result": results_map[idx][1]},
-                    }
+            for _round in range(4):
+                body = {
+                    "systemInstruction": {"parts": [{"text": sys_prompt}]},
+                    "contents": contents,
+                    "tools": tools_payload,
+                    "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096},
                 }
-                for idx, _ in fn_calls
-            ]
-            contents.append({"role": "user", "parts": fn_resp_parts})
+                try:
+                    r = requests.post(url, headers=headers, json=body, timeout=30)
+                except Exception as exc:
+                    all_auth_failed = False
+                    last_err = f"Gemini ağ hatası ({model} · {ep_label}): {exc}"
+                    break
 
-        if model_failed_auth:
-            break
+                if r.status_code in (401, 403):
+                    last_err = f"Gemini API {r.status_code} ({model} · {ep_label}): {r.text[:160]}"
+                    break
+                all_auth_failed = False
+                if r.status_code == 429:
+                    last_err = f"Gemini API 429 ({model} · {ep_label}): Kota / istek limiti aşıldı."
+                    break
+                if r.status_code != 200:
+                    last_err = f"Gemini API {r.status_code} ({model} · {ep_label}): {r.text[:180]}"
+                    break
+
+                resp_json = r.json()
+                candidates = resp_json.get("candidates", [])
+                if not candidates:
+                    last_err = f"Gemini ({model} · {ep_label}) boş yanıt döndürdü."
+                    break
+
+                cand_content = candidates[0].get("content") or {}
+                parts = cand_content.get("parts") or []
+                fn_calls = [(idx, p["functionCall"]) for idx, p in enumerate(parts) if "functionCall" in p]
+
+                if not fn_calls:
+                    text = "".join(p.get("text", "") for p in parts if isinstance(p.get("text"), str)).strip()
+                    if text:
+                        return text, f"Google Gemini ({model} · {ep_label}) · Ajan Modu", ""
+                    last_err = f"Gemini ({model} · {ep_label}) metin üretmedi."
+                    break
+
+                # Gemini'nin döndürdüğü tüm part'ları (thoughtSignature vb. dahil) birebir koruyarak geçmişe ekle
+                contents.append({"role": cand_content.get("role", "model"), "parts": parts})
+
+                # Araç çağrılarını çalıştır (birden fazlaysa paralel)
+                results_map: dict[int, tuple[str, dict[str, Any]]] = {}
+                if len(fn_calls) == 1:
+                    idx, fc = fn_calls[0]
+                    fname = fc.get("name", "")
+                    fargs = fc.get("args") or {}
+                    results_map[idx] = (fname, _execute_agent_tool(fname, fargs, state, status_callback=status_callback))
+                else:
+                    with ThreadPoolExecutor(max_workers=min(4, len(fn_calls))) as pool:
+                        fut_map = {
+                            idx: (
+                                fc.get("name", ""),
+                                pool.submit(_execute_agent_tool, fc.get("name", ""), fc.get("args") or {}, state, status_callback),
+                            )
+                            for idx, fc in fn_calls
+                        }
+                        for idx, (fname, fut) in fut_map.items():
+                            try:
+                                results_map[idx] = (fname, fut.result(timeout=35))
+                            except Exception as exc:
+                                results_map[idx] = (fname, {"error": str(exc)})
+
+                fn_resp_parts = [
+                    {
+                        "functionResponse": {
+                            "name": results_map[idx][0],
+                            "response": {"result": results_map[idx][1]},
+                        }
+                    }
+                    for idx, _ in fn_calls
+                ]
+                contents.append({"role": "user", "parts": fn_resp_parts})
+
+    if attempted > 0 and all_auth_failed:
+        _FAILED_LLM_KEYS.add(key)
 
     return None, "", last_err
 
