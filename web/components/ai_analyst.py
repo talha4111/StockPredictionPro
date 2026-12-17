@@ -170,6 +170,10 @@ TURKISH_STOPWORDS_UPPER = {
     "BIST", "FIFO", "PE", "FK", "EPS", "AI", "KAR", "KÂR", "LOT", "İÇİN",
     "ICIN", "AMA", "GİBİ", "GIBI", "DAHA", "ÇOK", "COK", "EN", "BİR", "BIR",
     "İKİ", "IKI", "SON", "VAR", "YOK", "OLUR", "NASIL", "ZAMAN", "KAC", "KAÇ",
+    "SELAM", "SLM", "MRB", "HEY", "HI", "HELLO", "OK", "OKEY", "TAMAM",
+    "NABER", "SAĞOL", "SAGOL", "EYV", "TEST", "BEN", "SEN", "BIZ", "BİZ",
+    "SIZ", "SİZ", "KIM", "KİM", "YAZ", "BAK", "SOR", "VER", "YAP", "VIX",
+    "FED", "SEC", "IPO", "GDP", "CPI", "ATR", "MACD", "LLM", "MCP", "API",
 }
 
 
@@ -446,6 +450,8 @@ def append_chat_message(
     symbols: list[str] | None = None,
     engine: str = "",
     telemetry_cards: list[dict] | None = None,
+    tools_used: list[str] | None = None,
+    api_warning: str = "",
 ):
     """Aktif oturuma yeni mesaj ekler ve bağlam sembollerini günceller."""
     data = load_chat_sessions()
@@ -465,6 +471,10 @@ def append_chat_message(
                 msg["engine"] = engine
             if telemetry_cards:
                 msg["telemetry_cards"] = telemetry_cards
+            if tools_used:
+                msg["tools_used"] = tools_used
+            if api_warning:
+                msg["api_warning"] = api_warning
             s.setdefault("messages", []).append(msg)
             s["updated_at"] = now_str
             if symbols:
@@ -487,6 +497,17 @@ def append_chat_message(
 
 
 # ─── 3. LLM API KONFİGÜRASYONU (GEMINI / GROQ / OPENAI) ───
+def _clean_api_key(val: Any) -> str:
+    """Örnek / placeholder anahtarları ayıklar, geçerli anahtarı döndürür."""
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if any(p in low for p in ["burayakopyalad", "your_api_key", "your-api-key", "placeholder", "change_me", "xxx"]):
+        return ""
+    return s
+
+
 def load_ai_provider_config() -> dict:
     """Kullanıcının API anahtarı ve model tercihlerini yükler."""
     cfg = {
@@ -516,29 +537,34 @@ def load_ai_provider_config() -> dict:
     except Exception:
         pass
 
+    # Placeholder anahtarları temizle
+    cfg["gemini_api_key"] = _clean_api_key(cfg.get("gemini_api_key"))
+    cfg["groq_api_key"] = _clean_api_key(cfg.get("groq_api_key"))
+    cfg["openai_api_key"] = _clean_api_key(cfg.get("openai_api_key"))
+
     # Streamlit secrets veya ortam değişkenlerinden yedek okuma
     try:
         import streamlit as st
         if hasattr(st, "secrets"):
             if not cfg["gemini_api_key"] and "GEMINI_API_KEY" in st.secrets:
-                cfg["gemini_api_key"] = str(st.secrets["GEMINI_API_KEY"]).strip()
+                cfg["gemini_api_key"] = _clean_api_key(st.secrets["GEMINI_API_KEY"])
             if not cfg["groq_api_key"] and "GROQ_API_KEY" in st.secrets:
-                cfg["groq_api_key"] = str(st.secrets["GROQ_API_KEY"]).strip()
+                cfg["groq_api_key"] = _clean_api_key(st.secrets["GROQ_API_KEY"])
             if not cfg["openai_api_key"] and "OPENAI_API_KEY" in st.secrets:
-                cfg["openai_api_key"] = str(st.secrets["OPENAI_API_KEY"]).strip()
+                cfg["openai_api_key"] = _clean_api_key(st.secrets["OPENAI_API_KEY"])
     except Exception:
         pass
 
     if not cfg["gemini_api_key"]:
-        env_gem = os.getenv("GEMINI_API_KEY", "").strip()
+        env_gem = _clean_api_key(os.getenv("GEMINI_API_KEY", ""))
         if env_gem and env_gem not in _FAILED_LLM_KEYS:
             cfg["gemini_api_key"] = env_gem
     if not cfg["groq_api_key"]:
-        env_groq = os.getenv("GROQ_API_KEY", "").strip()
+        env_groq = _clean_api_key(os.getenv("GROQ_API_KEY", ""))
         if env_groq and env_groq not in _FAILED_LLM_KEYS:
             cfg["groq_api_key"] = env_groq
     if not cfg["openai_api_key"]:
-        env_oai = os.getenv("OPENAI_API_KEY", "").strip()
+        env_oai = _clean_api_key(os.getenv("OPENAI_API_KEY", ""))
         if env_oai and env_oai not in _FAILED_LLM_KEYS:
             cfg["openai_api_key"] = env_oai
 
@@ -698,8 +724,40 @@ def extract_symbols_and_intent(
                 if f"{tok}.IS" not in found_symbols:
                     _add_sym(tok)
 
-    # 5) Niyet (Intent) tespiti — tek bir anahtar kelimeye takılmak yerine puanlama yapılır.
-    #    Her niyet için güçlü (2 puan) ve zayıf (1 puan) ifadeler sayılır, en yüksek puan kazanır.
+    # 5) Niyet (Intent) tespiti — önce doğal sohbet, makro genel bakış ve kavramsal soruları ayır.
+    q_norm = re.sub(r"[^\w\sçğıöşüÇĞİÖŞÜ\?]", " ", q_lower).strip()
+    q_words = q_norm.split()
+
+    greeting_phrases = {
+        "selam", "selamlar", "slm", "merhaba", "mrb", "hey", "hi", "hello", "hola",
+        "günaydın", "gunaydin", "tünaydın", "tunaydin", "iyi akşamlar", "iyi aksamlar",
+        "iyi geceler", "iyi günler", "iyi gunler", "naber", "ne haber", "nasılsın",
+        "nasilsin", "nasıl gidiyor", "nasil gidiyor", "napıyorsun", "napiyorsun",
+        "teşekkür", "tesekkur", "teşekkürler", "tesekkurler", "sağol", "sagol",
+        "sağ ol", "eyvallah", "eyv", "tamam", "tamamdır", "tamamdir", "ok", "okey",
+        "anladım", "anladim", "süper", "super", "harika", "görüşürüz", "gorusuruz",
+        "test", "deneme", "kolay gelsin", "merhabalar", "selamun aleyküm", "sa",
+    }
+    meta_help_cues = [
+        "ne yapabiliyorsun", "neler yapabiliyorsun", "neler yapabilirsin",
+        "sen kimsin", "nasıl çalışıyorsun", "nasil calisiyorsun",
+        "hangi araçların var", "bana yardım", "bana yardim", "yardım", "yardim",
+        "kendini tanıt", "kendini tanit",
+    ]
+    is_small_talk = False
+    if not found_symbols:
+        if q_norm in greeting_phrases:
+            is_small_talk = True
+        elif len(q_words) <= 4 and any(w in greeting_phrases for w in q_words) and not any(
+            fin in q_lower for fin in ["hisse", "piyasa", "borsa", "portföy", "portfoy", "vix", "fırsat", "firsat", "bilanço", "bilanco", "stop", "hedef", "alınır", "sat"]
+        ):
+            is_small_talk = True
+        elif any(c in q_lower for c in meta_help_cues):
+            is_small_talk = True
+
+    if is_small_talk:
+        return [], "SMALL_TALK", False
+
     memory_cmd = any(k in q_lower for k in ["bunu unutma", "hafızaya kaydet", "hafizaya kaydet", "not al", "kaydet:"])
     trade_note = bool(re.search(r"\b(aldım|sattım|aldim|sattim)\b", q_lower)) and not re.search(r"\?|mı|mi|mu|mü", q_lower)
     if (memory_cmd or trade_note) and len(q_raw) < 220:
@@ -726,6 +784,10 @@ def extract_symbols_and_intent(
                 ["fırsat", "firsat", "ne alsam", "ne alınır", "ne alinir", "dip avcısı", "alım avcısı"],
                 ["öneri", "oneri", "tavsiye"],
             ),
+            "MACRO_OVERVIEW": (
+                ["piyasa nasıl", "piyasa nasil", "piyasa bugün", "piyasa bugun", "piyasa rejimi", "makro durum", "genel piyasa", "borsa bugün", "borsa nasıl"],
+                ["vix", "makro", "endeks", "kriz", "rejim", "spy", "smh"],
+            ),
         }
         scores = {}
         for name, (strong, weak) in intent_rules.items():
@@ -733,21 +795,34 @@ def extract_symbols_and_intent(
         if len(found_symbols) >= 2:
             scores["COMPARE_SELECT"] += 1
         best_intent, best_score = max(scores.items(), key=lambda x: x[1])
-        intent = best_intent if best_score >= 2 else "DEEP_STOCK_ANALYSIS"
+        if best_score >= 2:
+            intent = best_intent
+        elif found_symbols:
+            intent = "DEEP_STOCK_ANALYSIS"
+        else:
+            intent = "GENERAL_QA"
 
-    # 6) Bağlam Devamı (Follow-up Question): Eğer soruda sembol yoksa önceki konuşulan sembolleri devral!
+    # 6) Bağlam Devamı (Follow-up Question): Yalnızca gerçekten hisseye/önceki analize atıf varsa aktif oturum bağlamını devral!
     used_context = False
     if not found_symbols:
         if intent == "PORTFOLIO_FIFO":
             found_symbols = ["MU"]
         elif intent == "OPPORTUNITY_SCAN":
             found_symbols = ["COHR", "MRVL", "MU", "AVGO", "BE", "NVDA"]
+        elif intent in ("MACRO_OVERVIEW", "SMALL_TALK"):
+            found_symbols = []
         else:
-            mem = load_ai_memory()
-            ctx_syms = session_context_symbols or mem.get("last_context", {}).get("last_symbols", [])
-            if ctx_syms:
-                found_symbols = list(ctx_syms)
+            follow_up_cues = [
+                "peki", "o zaman", "bunu", "bunun", "onun", "bunlar", "bunları", "hangisi",
+                "stop", "hedef", "kademe", "bilanço", "bilanco", "alınır mı", "alinir mi",
+                "satayım mı", "satayim mi", "düşer mi", "duser mi", "şişti mi", "sisti mi",
+                "kaça düşer", "kaca duser", "yükselir mi", "analist", "destek", "direnç",
+            ]
+            if session_context_symbols and (intent != "GENERAL_QA" or any(c in q_lower for c in follow_up_cues)):
+                found_symbols = list(session_context_symbols)
                 used_context = True
+                if intent == "GENERAL_QA":
+                    intent = "DEEP_STOCK_ANALYSIS"
 
     return found_symbols[:6], intent, used_context
 
@@ -1528,6 +1603,36 @@ def _render_targeted_stock_section(intel: dict, focus: list[str], regime_info: d
     return main_lines, detail_lines
 
 
+def _synthesize_small_talk_response(user_query: str, memory_data: dict) -> str:
+    """Selamlaşma, teşekkür veya yetenek sorularına hisse raporu dökmeden doğal yanıt verir."""
+    q_low = user_query.lower().strip()
+    if any(k in q_low for k in ["teşekkür", "tesekkur", "sağol", "sagol", "eyvallah", "eyv"]):
+        return "Rica ederim Talha! Aklına takılan bir hisse, piyasa sorusu ya da portföy kontrolü olursa buradayım."
+    if any(k in q_low for k in ["görüşürüz", "gorusuruz", "iyi akşamlar", "iyi aksamlar", "iyi geceler"]):
+        return "Görüşürüz Talha! Piyasalar veya hisselerle ilgili ne zaman bakmak istersen yazabilirsin."
+    if any(k in q_low for k in ["nasılsın", "nasilsin", "naber", "ne haber", "nasıl gidiyor", "nasil gidiyor", "napıyorsun", "napiyorsun"]):
+        return (
+            "İyiyim Talha, sistemler hazır! Piyasa rejimi, takip listendeki hisseler (`MU`, `COHR`, `MRVL`, `AVGO`, `SARAE.IS`), "
+            "bilançolar ya da Midas FIFO portföyün hakkında neye bakalım?"
+        )
+    if any(k in q_low for k in ["ne yapabiliyorsun", "neler yapabiliyorsun", "neler yapabilirsin", "sen kimsin", "nasıl çalışıyorsun", "nasil calisiyorsun", "hangi araçların var", "kendini tanıt", "yardım", "yardim"]):
+        notes_cnt = len(memory_data.get("memory_notes", []))
+        return (
+            "Ben **StockPredictionPro AI Stratejist**'im. Seninle sohbet edebilir, borsa kavramlarını açıklayabilir "
+            "ve ihtiyacın olduğunda canlı piyasa verilerini çekebilirim:\n"
+            "* 📈 **Hisse & Teknik/AI Analiz:** ABD ve BIST (`.IS`) hisselerinde canlı fiyat, RSI, Dip Avcısı kutuları, Üçlü Bariyer AI olasılığı ve haber vetosu kontrolü\n"
+            "* 🌍 **Makro & VIX Rejimi:** `SPY`, `SMH`, `^VIX` ve ABD 10Y faizine göre piyasa risk iştahı\n"
+            "* 📅 **Bilanço Katalizörü:** Yaklaşan bilanço tarihleri ve geçmiş *sell-the-news* riski\n"
+            "* 💼 **Midas FIFO Portföyü & Hafıza:** Lot bazlı maliyet/vergi kontrolü (hafızada "
+            f"**{notes_cnt}** not kayıtlı)\n\n"
+            "Doğrudan **\"MU bugün nasıl?\"**, **\"piyasa ne durumda?\"** ya da **\"RSI 30 ne demek?\"** gibi istediğin şekilde sorabilirsin."
+        )
+    return (
+        "Selam Talha! 👋 Hoş geldin. Bugün hangi hisseye, piyasa durumuna ya da portföyüne bakalım? "
+        "İstersen genel bir konu hakkında da sohbet edebiliriz."
+    )
+
+
 def _synthesize_institutional_response(
     user_query: str,
     intent: str,
@@ -1543,8 +1648,37 @@ def _synthesize_institutional_response(
     KULLANICININ SORUSUNA DOĞRUDAN ODAKLANAN yanıt üretir.
     Uzun referans tablolarını `<!-- DETAILS_SPLIT -->` ayırıcı ile ayrıştırır ki arayüzde tıklayınca büyüsün.
     """
+    if intent == "SMALL_TALK":
+        return _synthesize_small_talk_response(user_query, memory_data)
+
+    if intent == "MACRO_OVERVIEW":
+        badge_txt = regime_info.get("regime_badge", "🟡 Piyasa Rejimi")
+        vix = regime_info.get("vix_val", "—")
+        vix_chg = regime_info.get("vix_5d_chg", 0)
+        spy_p = regime_info.get("spy_price", "—")
+        spy_ret = regime_info.get("spy_2w_ret", 0)
+        smh_ret = regime_info.get("smh_2w_ret", 0)
+        tnx = regime_info.get("tnx_val", "—")
+        summary = regime_info.get("summary", "")
+        rule = regime_info.get("hunter_rule", "")
+        return (
+            f"### {badge_txt}\n\n"
+            f"{summary}\n\n"
+            f"* **S&P 500 (`SPY`):** ${spy_p} *(2 haftalık: %{spy_ret:+.1f})* · **Çip ETF (`SMH`):** %{smh_ret:+.1f}\n"
+            f"* **Korku Endeksi (`VIX`):** **{vix}** *(5G: %{vix_chg:+.1f})* · **ABD 10Y Faiz:** %{tnx}\n"
+            f"* **Strateji Notu:** {rule}"
+        ).strip()
+
     focus = detect_question_focus(user_query)
     valid_intels = [intel_map[s] for s in symbols if s in intel_map and intel_map[s].get("valid")]
+
+    if intent == "GENERAL_QA" and not valid_intels:
+        return (
+            "Sorunu gördüm Talha — şu an **Bulut LLM (Gemini / Groq / OpenAI)** aktif olmadığı için açık uçlu genel sohbet yerine "
+            "canlı quant modülleriyle çalışıyorum.\n\n"
+            "* **İstersen ⚙️ `AI Motoru Ayarları` sekmesinden** (veya Streamlit Secrets'tan) Gemini / Groq anahtarını ekleyebilirsin; o zaman sohbet ve kavramsal finans sorularını tam akıllı LLM olarak yanıtlarım.\n"
+            "* Ya da **\"MU bugün nasıl?\"**, **\"piyasa ne durumda?\"**, **\"Midas FIFO portföyümü özetle\"** gibi doğrudan bir hisse veya piyasa sorusu sorabilirsin."
+        )
 
     # Eğer kullanıcı açıkça geri çekilme ("kaça düşer / şişti mi"), yön ("yükselişi korur mu / düşer mi")
     # veya analist ("uzman analist görüşleri") soruyorsa, genel şablon yerine doğrudan soru-odaklı motoru çalıştır:
@@ -2047,304 +2181,783 @@ def _synthesize_institutional_body(
     return "\n".join(lines)
 
 
-# ─── 8. BULUT LLM ÇAĞRISI (GEMINI / GROQ / OPENAI) + OTOMATİK GERİ DÜŞÜŞ ───
-def _build_llm_system_and_user_prompt(
-    user_query: str,
-    intent: str,
-    symbols: list[str],
-    intel_map: dict[str, dict],
-    portfolio_intel: dict,
-    regime_info: dict,
-    memory_data: dict,
-    recent_messages: list[dict],
-) -> tuple[str, str]:
-    """Bulut LLM için tüm canlı verileri, algoritmaları ve kalıcı hafızayı içeren zengin prompt hazırlar."""
-    sys_prompt = (
-        "Sen StockPredictionPro sisteminin kıdemli borsa analistisin. Kullanıcın: Talha.\n"
-        "EN ÖNEMLİ KURAL: Talha'nın sorduğu SORUNUN KENDİSİNİ cevapla. Sorudaki tek bir anahtar kelimeye göre "
-        "hazır rapor şablonu üretme. Önce soruya 2-4 cümlelik net, doğrudan bir cevap ver (evet/hayır/seviye/olasılık), "
-        "sonra yalnızca bu cevabı destekleyen verileri kısa maddelerle göster.\n"
-        "Diğer kurallar:\n"
-        "1. 'Araştırmanızı öneririm' gibi kaçamak cümleler kurma; verilerle somut konuş.\n"
-        "2. Aşağıdaki canlı verilerdeki gerçek fiyat, RSI, ortalamalar, alım kutuları, hedef/stop, yapay zekâ olasılığı ve "
-        "analist hedeflerini birebir kullan; veri yoksa uydurma, 'veri yok' de.\n"
-        "3. Tablo yalnızca birden fazla hisseyi kıyaslarken ya da çok sayıda seviye varken gerçekten işe yarıyorsa kullan.\n"
-        "4. Sohbet geçmişini takip et: kullanıcı 'peki', 'o zaman', 'bunu' gibi devam soruları sorarsa önceki konuyu sürdür.\n"
-        "5. Kalıcı hafızadaki notları ve Midas FIFO kuralını (satışta en eski lot önce satılır) dikkate al.\n"
-        "6. Sade, günlük Türkçe kullan. Dolar işaretini normal yaz.\n"
-        "7. Kesin getiri vaadi verme; olasılık ve senaryo dili kullan.\n"
-        "8. Haber şoku (HABER_VETOSU) veya kriz rejimi varsa teknik ucuzluğa rağmen alım önermeyeceksin."
-    )
+# ─── 8. AJAN MİMARİSİ: ARAÇ ÇAĞIRMA (NATIVE TOOL CALLING) & ÇOK TURLU SOHBET ───
+def _make_telemetry_card(s: str, s_intel: dict) -> dict | None:
+    """Tek bir hisse istihbaratından arayüz için kompakt telemetri kartı üretir."""
+    if not s_intel or not s_intel.get("valid"):
+        return None
+    dip = s_intel.get("dip") or {}
+    fnd = s_intel.get("fundamentals") or {}
+    cur = s_intel.get("currency", "$")
+    return {
+        "symbol": s,
+        "name": s_intel.get("name", s),
+        "currency": cur,
+        "price": s_intel.get("price"),
+        "daily_chg_pct": s_intel.get("daily_chg_pct"),
+        "rsi14": s_intel.get("rsi14"),
+        "forward_pe": fnd.get("forward_pe"),
+        "state_badge": dip.get("state_badge", "—"),
+        "zone1": f"{cur}{dip.get('zone1_low', 0):.2f}–{cur}{dip.get('zone1_high', 0):.2f}" if dip else "—",
+        "target1": f"{cur}{dip.get('target1', 0):.2f}" if dip else "—",
+        "stop": f"{cur}{dip.get('stop_level', 0):.2f}" if dip else "—",
+    }
 
-    # Hafıza özeti
-    mem_str = json.dumps(memory_data.get("memory_notes", [])[:10], ensure_ascii=False, indent=2)
 
-    # Sohbet geçmişi özeti (Son 6 mesaj)
-    hist_lines = []
-    for m in recent_messages[-8:]:
-        role_lbl = "Talha" if m.get("role") == "user" else "AI Analist"
-        hist_lines.append(f"[{m.get('timestamp', '')}] {role_lbl}: {m.get('content', '')[:900]}")
-    hist_str = "\n".join(hist_lines)
+def _compact_intel_for_llm(data: dict) -> dict:
+    """Canlı hisse istihbaratını LLM'e verilecek temiz ve kompakt JSON özetine dönüştürür."""
+    dip = data.get("dip") or {}
+    return {
+        "symbol": data.get("symbol"),
+        "name": data.get("name"),
+        "currency": data.get("currency"),
+        "price": data.get("price"),
+        "daily_chg_pct": data.get("daily_chg_pct"),
+        "post_market_price": data.get("post_market_price"),
+        "post_market_chg_pct": data.get("post_market_chg_pct"),
+        "chg_1m_pct": data.get("chg_1m_pct"),
+        "drop_52w_pct": data.get("drop_52w_pct"),
+        "rsi14": data.get("rsi14"),
+        "rsi_intraday_15m": dip.get("rsi_intra"),
+        "sma5": data.get("sma5"),
+        "sma20": data.get("sma20"),
+        "sma50": data.get("sma50"),
+        "sma200": data.get("sma200"),
+        "vol_ratio": data.get("vol_ratio"),
+        "fibonacci_pullback_stops": {
+            "fib_236": data.get("fib_236"),
+            "fib_382": data.get("fib_382"),
+            "fib_500": data.get("fib_500"),
+            "fib_618": data.get("fib_618"),
+        },
+        "fundamentals": data.get("fundamentals"),
+        "factors": data.get("factors"),
+        "dip_hunter": {
+            "state_code": dip.get("state_code"),
+            "state_badge": dip.get("state_badge"),
+            "zone1": f"{dip.get('zone1_low')} - {dip.get('zone1_high')}",
+            "zone2": f"{dip.get('zone2_low')} - {dip.get('zone2_high')}",
+            "target1": dip.get("target1"),
+            "target2": dip.get("target2"),
+            "stop_level": dip.get("stop_level"),
+            "upside_pct": dip.get("upside_pct"),
+            "ai_15d_win_prob_pct": (dip.get("ai_pred") or {}).get("win_prob_pct"),
+            "ai_15d_stop_prob_pct": (dip.get("ai_pred") or {}).get("stop_prob_pct"),
+            "historical_analog_win_rate_pct": (dip.get("ai_pred") or {}).get("analog_win_rate_pct"),
+        },
+        "exit_hunter": {
+            "exit_badge": (data.get("exit") or {}).get("exit_badge"),
+            "take_profit_1": (data.get("exit") or {}).get("take_profit_1"),
+            "profit_shield_line": (data.get("exit") or {}).get("profit_shield_line"),
+        },
+        "earnings_catalyst_summary": (data.get("earnings") or {}).get("summary_text"),
+        "earnings_releases": (data.get("earnings_releases") or [])[:4],
+        "news": {
+            "status": (data.get("news") or {}).get("status"),
+            "status_label": (data.get("news") or {}).get("status_label"),
+            "veto_active": (data.get("news") or {}).get("veto_active"),
+            "absorbed": (data.get("news") or {}).get("absorbed"),
+            "red_events": (data.get("news") or {}).get("red_events", []),
+            "headlines": (data.get("recent_news") or [])[:5],
+        },
+        "unified_verdict": {
+            "verdict_code": (data.get("unified_verdict") or {}).get("verdict_code"),
+            "verdict_badge": (data.get("unified_verdict") or {}).get("verdict_badge"),
+            "summary_tr": (data.get("unified_verdict") or {}).get("summary_tr"),
+            "next_trigger_tr": (data.get("unified_verdict") or {}).get("next_trigger_tr"),
+        } if data.get("unified_verdict") else None,
+    }
 
-    # Canlı telemetri özeti
-    clean_telemetry = {}
-    for sym, data in intel_map.items():
-        if not data.get("valid"):
-            continue
-        dip = data.get("dip") or {}
-        clean_telemetry[sym] = {
-            "name": data.get("name"),
-            "currency": data.get("currency"),
-            "price": data.get("price"),
-            "daily_chg_pct": data.get("daily_chg_pct"),
-            "post_market_price": data.get("post_market_price"),
-            "post_market_chg_pct": data.get("post_market_chg_pct"),
-            "chg_1m_pct": data.get("chg_1m_pct"),
-            "drop_52w_pct": data.get("drop_52w_pct"),
-            "rsi14": data.get("rsi14"),
-            "rsi_intraday_15m": dip.get("rsi_intra"),
-            "sma5": data.get("sma5"),
-            "sma10": data.get("sma10"),
-            "sma20": data.get("sma20"),
-            "sma50": data.get("sma50"),
-            "sma200": data.get("sma200"),
-            "vol_ratio": data.get("vol_ratio"),
-            "swing_low_5d": data.get("swing_low_5d"),
-            "swing_high_5d": data.get("swing_high_5d"),
-            "rally_from_low_pct": data.get("rally_from_low_pct"),
-            "fibonacci_pullback_stops": {
-                "fib_236_first_cooling": data.get("fib_236"),
-                "fib_382_average_pullback": data.get("fib_382"),
-                "fib_500_deep_pullback": data.get("fib_500"),
-                "fib_618_golden_pocket": data.get("fib_618"),
+
+_AGENT_TOOL_SPECS: list[dict[str, Any]] = [
+    {
+        "name": "get_stock_quant_snapshot",
+        "description": (
+            "Bir ABD veya BIST (.IS) hissesi için canlı fiyat, RSI, SMA20/50/200, Fibonacci durakları, "
+            "8-Kapılı Dip Avcısı alım/stop/hedef seviyeleri, 15 günlük Üçlü Bariyer AI kazanma olasılığı, "
+            "Wall Street analist hedefleri, canlı haber vetosu ve birleşik kararı çeker. "
+            "Kullanıcı belirli bir hisseyi sorduğunda kullan."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "type": "string",
+                    "description": "Borsa hisse sembolü. Örn: MU, COHR, MRVL, NVDA, AVGO veya THYAO.IS, SARAE.IS",
+                }
             },
-            "fundamentals": data.get("fundamentals"),
-            "factors": data.get("factors"),
-            "dip_hunter": {
-                "state_code": dip.get("state_code"),
-                "state_badge": dip.get("state_badge"),
-                "zone1": f"{dip.get('zone1_low')} - {dip.get('zone1_high')}",
-                "zone2": f"{dip.get('zone2_low')} - {dip.get('zone2_high')}",
-                "target1": dip.get("target1"),
-                "target2": dip.get("target2"),
-                "stop_level": dip.get("stop_level"),
-                "upside_pct": dip.get("upside_pct"),
-                "ai_15d_win_prob_pct": (dip.get("ai_pred") or {}).get("win_prob_pct"),
-                "ai_15d_stop_prob_pct": (dip.get("ai_pred") or {}).get("stop_prob_pct"),
-                "historical_analog_win_rate_pct": (dip.get("ai_pred") or {}).get("analog_win_rate_pct"),
+            "required": ["symbol"],
+        },
+    },
+    {
+        "name": "check_earnings_catalyst",
+        "description": (
+            "Hissenin yaklaşan bilanço tarihini, kaç gün kaldığını ve geçmiş çeyreklerdeki bilanço sonrası "
+            "'sell-the-news' (beklenti üstü gelse bile düşme) riskini denetler."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "type": "string",
+                    "description": "Hisse sembolü. Örn: MU, MRVL, COHR, NVDA",
+                }
             },
-            "exit_hunter": {
-                "exit_badge": (data.get("exit") or {}).get("exit_badge"),
-                "take_profit_1": (data.get("exit") or {}).get("take_profit_1"),
-                "profit_shield_line": (data.get("exit") or {}).get("profit_shield_line"),
+            "required": ["symbol"],
+        },
+    },
+    {
+        "name": "get_market_regime",
+        "description": (
+            "Genel ABD borsası (SPY), yarı iletken sektörü (SMH), korku endeksi (VIX) ve ABD 10Y faizine "
+            "bakarak bugünkü makro piyasa rejimini (Boğa / Seçici / Düzeltme / Kriz) ve risk duruşunu döner."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "inspect_portfolio_fifo",
+        "description": (
+            "Kullanıcının Midas portföyündeki açık pozisyonları, lot bazlı FIFO maliyetini, "
+            "USD ve TL bazlı kâr/zararı ve ilk satılacak lot bilgisini getirir."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "type": "string",
+                    "description": "İsteğe bağlı hisse filtresi (örn: MU). Boş bırakılırsa tüm açık portföy döner.",
+                }
             },
-            "earnings_releases": data.get("earnings_releases"),
-            "earnings_catalyst_summary": (data.get("earnings") or {}).get("summary_text"),
-            "news": {
-                "status": (data.get("news") or {}).get("status"),
-                "status_label": (data.get("news") or {}).get("status_label"),
-                "score": (data.get("news") or {}).get("score"),
-                "veto_active": (data.get("news") or {}).get("veto_active"),
-                "absorbed": (data.get("news") or {}).get("absorbed"),
-                "red_events": (data.get("news") or {}).get("red_events", []),
-                "headlines": data.get("recent_news", []),
+            "required": [],
+        },
+    },
+    {
+        "name": "scan_top_opportunities",
+        "description": (
+            "Takip listesindeki veya verilen hisselerdeki Dip Avcısı + AI olasılığı + faktör skorlarını "
+            "paralel tarayarak en güçlü adayları sıralar. Kullanıcı 'bugün ne alınır', 'fırsat var mı', "
+            "'şu hisseleri kıyasla' dediğinde kullan."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "symbols": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Taranacak hisse listesi (en fazla 6 sembol). Boşsa varsayılan çekirdek liste taranır.",
+                }
             },
-            "diagnosis": {
-                "code": (data.get("diagnosis") or {}).get("code"),
-                "label": (data.get("diagnosis") or {}).get("label"),
-                "advice": (data.get("diagnosis") or {}).get("advice"),
-            } if data.get("diagnosis") else None,
-            "unified_verdict": {
-                "verdict_code": (data.get("unified_verdict") or {}).get("verdict_code"),
-                "verdict_badge": (data.get("unified_verdict") or {}).get("verdict_badge"),
-                "summary_tr": (data.get("unified_verdict") or {}).get("summary_tr"),
-                "next_trigger_tr": (data.get("unified_verdict") or {}).get("next_trigger_tr"),
-            } if data.get("unified_verdict") else None,
-            "recent_news": data.get("recent_news"),
+            "required": [],
+        },
+    },
+    {
+        "name": "save_memory_note",
+        "description": (
+            "Kullanıcı bir alım/satım işlemini, kuralı veya strateji kararını hatırlamanı isterse kalıcı hafızaya kaydeder."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Kısa ve net başlık"},
+                "content": {"type": "string", "description": "Kaydedilecek kural veya işlem detayı"},
+                "symbols": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "İlgili hisse sembolleri",
+                },
+                "category": {
+                    "type": "string",
+                    "description": "KULLANICI_NOTU, PORTFOY_KARARI veya STRATEJI_KURALI",
+                },
+            },
+            "required": ["title", "content"],
+        },
+    },
+]
+
+
+def _schema_to_gemini(schema: dict[str, Any]) -> dict[str, Any]:
+    """OpenAI-tarzı JSON şemayı Gemini API'nin beklediği büyük harfli tipe çevirir."""
+    out: dict[str, Any] = {}
+    for k, v in schema.items():
+        if k == "type" and isinstance(v, str):
+            out[k] = v.upper()
+        elif k == "properties" and isinstance(v, dict):
+            out[k] = {pk: _schema_to_gemini(pv) for pk, pv in v.items()}
+        elif k == "items" and isinstance(v, dict):
+            out[k] = _schema_to_gemini(v)
+        elif k == "required" and isinstance(v, list):
+            if v:
+                out[k] = v
+        else:
+            out[k] = v
+    return out
+
+
+def _gemini_tools_payload() -> list[dict[str, Any]]:
+    return [{
+        "function_declarations": [
+            {
+                "name": spec["name"],
+                "description": spec["description"],
+                "parameters": _schema_to_gemini(spec["parameters"]),
+            }
+            for spec in _AGENT_TOOL_SPECS
+        ]
+    }]
+
+
+def _openai_tools_payload() -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": spec["name"],
+                "description": spec["description"],
+                "parameters": spec["parameters"],
+            },
         }
+        for spec in _AGENT_TOOL_SPECS
+    ]
 
-    focus = detect_question_focus(user_query)
-    focus_hint = ", ".join(focus) if focus else "GENEL_DEGERLENDIRME"
-    user_payload = (
-        f"=== 1. KALICI HAFIZA NOTLARI (ESKİ KONUŞTUKLARIMIZ & PORTFÖY KURALLARI) ===\n{mem_str}\n\n"
-        f"=== 2. SON SOHBET GEÇMİŞİ ===\n{hist_str}\n\n"
-        f"=== 3. AKTİF PİYASA REJİMİ ===\n{json.dumps(regime_info, ensure_ascii=False)}\n\n"
-        f"=== 4. MİDAS FIFO PORTFÖY DURUMU ===\n{json.dumps(portfolio_intel, ensure_ascii=False)}\n\n"
-        f"=== 5. İLGİLİ HİSSELERİN CANLI VERİLERİ ({', '.join(symbols)}) ===\n"
-        f"{json.dumps(clean_telemetry, ensure_ascii=False, indent=2)}\n\n"
-        f"=== TALHA'NIN YENİ SORUSU ===\n{user_query}\n\n"
-        f"(Sorunun odağı tahmini: {focus_hint})\n"
-        f"Önce bu soruya doğrudan cevap ver, sonra sadece gerekli destekleyici verileri ekle. "
-        f"Soruyla ilgisi olmayan bölümler (ör. sorulmadıysa bilanço tablosu, portföy dökümü) ekleme."
+
+def _normalize_agent_symbol(sym: str) -> str:
+    s = str(sym or "").strip().upper()
+    if s in BIST_TICKER_MAP:
+        return BIST_TICKER_MAP[s]
+    return s
+
+
+def _record_symbol_card(sym: str, data: dict, state: dict[str, Any]):
+    if sym and sym not in state["symbols"]:
+        state["symbols"].append(sym)
+    card = _make_telemetry_card(sym, data)
+    if card and all(c.get("symbol") != sym for c in state["telemetry_cards"]):
+        state["telemetry_cards"].append(card)
+
+
+def _execute_agent_tool(
+    tool_name: str,
+    args: dict[str, Any],
+    state: dict[str, Any],
+    status_callback=None,
+) -> dict[str, Any]:
+    """Ajanın çağırdığı tek bir canlı veri aracını güvenli şekilde çalıştırır."""
+    def _notify(msg: str):
+        if status_callback:
+            try:
+                status_callback(msg)
+            except Exception:
+                pass
+
+    def _add_chip(label: str):
+        if label and label not in state["tools_used"]:
+            state["tools_used"].append(label)
+
+    try:
+        if tool_name == "get_stock_quant_snapshot":
+            sym = _normalize_agent_symbol(args.get("symbol", ""))
+            if not sym:
+                return {"error": "symbol parametresi boş olamaz"}
+            _notify(f"🔍 {sym} canlı fiyat, teknikler, AI olasılığı ve haber vetosu çekiliyor...")
+            _add_chip(f"{sym} Canlı Veri")
+            data = collect_symbol_intelligence(sym)
+            if not data.get("valid"):
+                return {"symbol": sym, "valid": False, "error": f"{sym} için canlı piyasa verisi bulunamadı."}
+            _record_symbol_card(sym, data, state)
+            return _compact_intel_for_llm(data)
+
+        if tool_name == "check_earnings_catalyst":
+            sym = _normalize_agent_symbol(args.get("symbol", ""))
+            if not sym:
+                return {"error": "symbol parametresi boş olamaz"}
+            _notify(f"📅 {sym} bilanço takvimi ve sell-the-news geçmişi kontrol ediliyor...")
+            _add_chip(f"{sym} Bilanço")
+            data = collect_symbol_intelligence(sym)
+            if not data.get("valid"):
+                return {"symbol": sym, "valid": False, "error": f"{sym} verisi alınamadı."}
+            _record_symbol_card(sym, data, state)
+            earn = data.get("earnings") or {}
+            return {
+                "symbol": sym,
+                "next_earnings_date": earn.get("next_earnings_date"),
+                "days_to_earnings": earn.get("days_to_earnings"),
+                "pre_earnings_runup_15d_pct": earn.get("pre_earnings_runup_15d_pct"),
+                "avg_abs_1d_move_pct": earn.get("avg_abs_1d_move_pct"),
+                "sell_the_news_count": earn.get("sell_the_news_count"),
+                "total_quarters_checked": earn.get("total_count"),
+                "summary": earn.get("summary_text"),
+                "recent_quarters": (data.get("earnings_releases") or [])[:4],
+            }
+
+        if tool_name == "get_market_regime":
+            _notify("🌍 Makro piyasa ve VIX korku rejimi kontrol ediliyor...")
+            _add_chip("VIX & Piyasa Rejimi")
+            return get_market_regime_summary()
+
+        if tool_name == "inspect_portfolio_fifo":
+            sym_filter = _normalize_agent_symbol(args.get("symbol", ""))
+            _notify("💼 Midas FIFO portföy lotları ve maliyetleri inceleniyor...")
+            _add_chip("Midas FIFO Portföy")
+            port = collect_portfolio_intelligence()
+            open_pos = port.get("open_positions", {})
+            if sym_filter and sym_filter in open_pos:
+                open_pos = {sym_filter: open_pos[sym_filter]}
+            return {
+                "usdtry": port.get("usdtry"),
+                "open_positions": open_pos,
+            }
+
+        if tool_name == "scan_top_opportunities":
+            raw_syms = args.get("symbols") or ["MU", "COHR", "MRVL", "AVGO", "BE", "NVDA"]
+            syms = [_normalize_agent_symbol(s) for s in raw_syms if str(s).strip()][:6]
+            if not syms:
+                syms = ["MU", "COHR", "MRVL", "AVGO", "BE", "NVDA"]
+            _notify(f"🎯 {', '.join(syms)} hisseleri paralel taranıyor...")
+            _add_chip("Fırsat & Kıyaslama Taraması")
+
+            intel_map: dict[str, dict] = {}
+            with ThreadPoolExecutor(max_workers=min(4, len(syms))) as pool:
+                futs = {s: pool.submit(collect_symbol_intelligence, s) for s in syms}
+                for s in syms:
+                    try:
+                        intel_map[s] = futs[s].result(timeout=30)
+                    except Exception:
+                        intel_map[s] = {"symbol": s, "valid": False}
+
+            ranked = []
+            for s in syms:
+                d = intel_map.get(s, {})
+                if not d.get("valid"):
+                    continue
+                _record_symbol_card(s, d, state)
+                score, pros, cons = score_stock_for_selection(d)
+                compact = _compact_intel_for_llm(d)
+                compact["selection_score"] = round(score, 1)
+                compact["pros"] = pros[:3]
+                compact["cons"] = cons[:3]
+                ranked.append(compact)
+            ranked.sort(key=lambda x: x.get("selection_score", 0), reverse=True)
+            return {"scanned_count": len(ranked), "ranked_candidates": ranked}
+
+        if tool_name == "save_memory_note":
+            title = str(args.get("title", "")).strip()
+            content = str(args.get("content", "")).strip()
+            if not title or not content:
+                return {"saved": False, "error": "title ve content zorunlu"}
+            syms = [_normalize_agent_symbol(s) for s in (args.get("symbols") or []) if str(s).strip()]
+            cat = str(args.get("category") or "KULLANICI_NOTU").strip()
+            _notify("💾 Kalıcı hafızaya not kaydediliyor...")
+            _add_chip("Hafıza Kaydı")
+            note = add_memory_note(title=title, content=content, category=cat, symbols=syms, pinned=True)
+            return {"saved": True, "note": note}
+
+        return {"error": f"Bilinmeyen araç: {tool_name}"}
+    except Exception as e:
+        return {"error": f"Araç hatası ({tool_name}): {e}"}
+
+
+def _build_agent_system_prompt(memory_data: dict) -> str:
+    """Ajanı robotik rapor botu yerine doğal, zeki ve araç kullanabilen bir stratejist olarak konumlandırır."""
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    profile = memory_data.get("user_profile", {})
+    notes = memory_data.get("memory_notes", [])[:8]
+    notes_lines = [
+        f"- [{n.get('date', '')}] {n.get('title', '')} ({', '.join(n.get('symbols', []))}): {n.get('content', '')[:220]}"
+        for n in notes
+    ]
+    notes_txt = "\n".join(notes_lines) if notes_lines else "Henüz kayıtlı not yok."
+
+    return (
+        f"Sen StockPredictionPro platformunun kıdemli yapay zeka borsa stratejistisin. Bugün tarih: {today_str}.\n"
+        f"Konuştuğun kişi: {profile.get('name', 'Talha')} | Aracı kurum: {profile.get('broker', 'Midas')} | "
+        f"Lot kuralı: {profile.get('lot_rule', 'FIFO')}.\n\n"
+        "DAVRANIŞ KURALLARIN (ÇOK ÖNEMLİ):\n"
+        "1. Önce kullanıcının mesajının amacını anla:\n"
+        "   - Selamlaşma, hal hatır, teşekkür, sohbet veya genel kavramsal finans soruları ('selam', 'nasılsın', 'RSI 30 ne demek?', 'FIFO nedir?') için HİÇBİR ARAÇ ÇAĞIRMA! Sıcak, akıllı, doğal bir insan meslektaş gibi kısa ve akıcı Türkçe ile cevap ver.\n"
+        "   - Hisse, piyasa rejimi, bilanço, fırsat taraması veya Midas FIFO portföyü sorulduğunda YALNIZCA ilgili canlı araçları çağır ve cevabını sadece gerçek araç çıktılarıyla kur.\n"
+        "2. Şablon/robot gibi tüm veriyi yığma: Kullanıcı sadece 'MU bugün nasıl?' dediyse 3-5 cümlede net özet ve önemli seviyeleri ver; tüm bilanço/faktör dökümünü sorulmadıkça yapıştırma.\n"
+        "3. Rakamları asla uydurma; araçtan gelen gerçek fiyatları, RSI, zone1/zone2, hedef/stop ve AI olasılığını kullan. Haber şoku (`veto_active: true`) veya yüksek korku VIX rejimi varsa bunu özellikle uyar.\n"
+        "4. Çok turlu sohbet akışını takip et ('peki stop kaç?', 'onun yerine AVGO?').\n"
+        "5. Sade, akıcı, doğal Türkçe kullan; dolar işaretini normal yaz ($200 gibi); 'araştırmanızı öneririm' gibi klişeler kullanma; kesin getiri garantisi verme.\n\n"
+        f"KALICI HAFIZA ÖZETİ:\n{notes_txt}"
     )
-    return sys_prompt, user_payload
 
 
-def _call_cloud_llm(sys_prompt: str, user_payload: str, cfg: dict) -> tuple[str | None, str]:
-    """Yapılandırılmışsa Gemini, Groq veya OpenAI API'sini çağırır."""
-    provider = cfg.get("provider", "auto")
+def _build_gemini_contents(prior_messages: list[dict], user_query: str) -> list[dict[str, Any]]:
+    """Geçmiş mesajlardan Gemini'nin sırayla user/model kuralına tam uyan konuşma geçmişi kurar."""
+    turns: list[dict[str, Any]] = []
+    for m in prior_messages[-10:]:
+        txt = (m.get("content") or "").split("<!-- DETAILS_SPLIT -->")[0].strip()
+        if not txt:
+            continue
+        role = "user" if m.get("role") == "user" else "model"
+        if not turns and role != "user":
+            continue
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["parts"][0]["text"] += "\n\n" + txt[:1200]
+        else:
+            turns.append({"role": role, "parts": [{"text": txt[:1200]}]})
 
-    # 1. Google Gemini API (Otomatik Model Fallback Destekli)
-    if provider in ("auto", "gemini") and cfg.get("gemini_api_key"):
-        key = cfg["gemini_api_key"].strip()
-        if key not in _FAILED_LLM_KEYS:
-            preferred_model = cfg.get("gemini_model", "gemini-2.5-flash").strip()
-            models_to_try = []
-            for m in [preferred_model, "gemini-2.5-flash", "gemini-2.0-flash"]:
-                if m and m not in models_to_try:
-                    models_to_try.append(m)
+    if turns and turns[-1]["role"] == "user":
+        turns[-1]["parts"][0]["text"] += "\n\n" + user_query
+    else:
+        turns.append({"role": "user", "parts": [{"text": user_query}]})
+    return turns
 
+
+def _build_openai_messages(sys_prompt: str, prior_messages: list[dict], user_query: str) -> list[dict[str, Any]]:
+    msgs: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
+    for m in prior_messages[-10:]:
+        txt = (m.get("content") or "").split("<!-- DETAILS_SPLIT -->")[0].strip()
+        if not txt:
+            continue
+        role = "user" if m.get("role") == "user" else "assistant"
+        msgs.append({"role": role, "content": txt[:1200]})
+    msgs.append({"role": "user", "content": user_query})
+    return msgs
+
+
+def _run_gemini_agent(
+    sys_prompt: str,
+    prior_messages: list[dict],
+    user_query: str,
+    cfg: dict,
+    state: dict[str, Any],
+    status_callback=None,
+) -> tuple[str | None, str, str]:
+    key = _clean_api_key(cfg.get("gemini_api_key"))
+    if not key or key in _FAILED_LLM_KEYS:
+        return None, "", "Gemini API anahtarı tanımlı veya geçerli değil."
+
+    preferred_model = cfg.get("gemini_model", "gemini-2.5-flash").strip()
+    models_to_try = []
+    for m in [preferred_model, "gemini-2.5-flash", "gemini-2.0-flash"]:
+        if m and m not in models_to_try:
+            models_to_try.append(m)
+
+    tools_payload = _gemini_tools_payload()
+    last_err = ""
+
+    for model in models_to_try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+        contents = _build_gemini_contents(prior_messages, user_query)
+        model_failed_auth = False
+
+        for _round in range(4):
             body = {
                 "system_instruction": {"parts": [{"text": sys_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": user_payload}]}],
-                "generationConfig": {"temperature": 0.4, "maxOutputTokens": 4096},
-            }
-            for model in models_to_try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-                try:
-                    r = requests.post(url, json=body, timeout=25)
-                    if r.status_code == 200:
-                        resp_json = r.json()
-                        candidates = resp_json.get("candidates", [])
-                        if candidates:
-                            parts = candidates[0].get("content", {}).get("parts", [])
-                            text = "".join(p.get("text", "") for p in parts).strip()
-                            if text:
-                                return text, f"Google Gemini ({model}) + Canlı Quant Telemetri"
-                    elif r.status_code in (401, 403):
-                        _FAILED_LLM_KEYS.add(key)
-                        break
-                except Exception:
-                    continue
-
-    # 2. Groq API (Llama-3.3-70B)
-    if provider in ("auto", "groq") and cfg.get("groq_api_key"):
-        key = cfg["groq_api_key"].strip()
-        if key not in _FAILED_LLM_KEYS:
-            model = cfg.get("groq_model", "llama-3.3-70b-versatile").strip()
-            url = "https://api.groq.com/openai/v1/chat/completions"
-            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-            body = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": user_payload},
-                ],
-                "temperature": 0.4,
-                "max_tokens": 4096,
+                "contents": contents,
+                "tools": tools_payload,
+                "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096},
             }
             try:
-                r = requests.post(url, headers=headers, json=body, timeout=15)
-                if r.status_code == 200:
-                    text = r.json()["choices"][0]["message"]["content"].strip()
-                    if text:
-                        return text, f"Groq ({model}) + Canlı Quant Telemetri"
-                elif r.status_code in (401, 403):
-                    _FAILED_LLM_KEYS.add(key)
-            except Exception:
-                pass
+                r = requests.post(url, json=body, timeout=30)
+            except Exception as exc:
+                last_err = f"Gemini ağ hatası ({model}): {exc}"
+                break
 
-    # 3. OpenAI API (GPT-4o)
-    if provider in ("auto", "openai") and cfg.get("openai_api_key"):
-        key = cfg["openai_api_key"].strip()
-        if key not in _FAILED_LLM_KEYS:
-            model = cfg.get("openai_model", "gpt-4o").strip()
-            url = "https://api.openai.com/v1/chat/completions"
-            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-            body = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": user_payload},
-                ],
-                "temperature": 0.4,
-                "max_tokens": 4096,
-            }
+            if r.status_code in (401, 403):
+                _FAILED_LLM_KEYS.add(key)
+                last_err = f"Gemini API {r.status_code}: Geçersiz veya yetkisiz anahtar."
+                model_failed_auth = True
+                break
+            if r.status_code == 429:
+                last_err = f"Gemini API 429 ({model}): Kota / istek limiti aşıldı."
+                break
+            if r.status_code != 200:
+                last_err = f"Gemini API {r.status_code} ({model}): {r.text[:180]}"
+                break
+
+            resp_json = r.json()
+            candidates = resp_json.get("candidates", [])
+            if not candidates:
+                last_err = f"Gemini ({model}) boş yanıt döndürdü."
+                break
+
+            cand_content = candidates[0].get("content") or {}
+            parts = cand_content.get("parts") or []
+            fn_calls = [(idx, p["functionCall"]) for idx, p in enumerate(parts) if "functionCall" in p]
+
+            if not fn_calls:
+                text = "".join(p.get("text", "") for p in parts if isinstance(p.get("text"), str)).strip()
+                if text:
+                    return text, f"Google Gemini ({model}) · Ajan Modu", ""
+                last_err = f"Gemini ({model}) metin üretmedi."
+                break
+
+            # Gemini'nin döndürdüğü tüm part'ları (thoughtSignature vb. dahil) birebir koruyarak geçmişe ekle
+            contents.append({"role": cand_content.get("role", "model"), "parts": parts})
+
+            # Araç çağrılarını çalıştır (birden fazlaysa paralel)
+            results_map: dict[int, tuple[str, dict[str, Any]]] = {}
+            if len(fn_calls) == 1:
+                idx, fc = fn_calls[0]
+                fname = fc.get("name", "")
+                fargs = fc.get("args") or {}
+                results_map[idx] = (fname, _execute_agent_tool(fname, fargs, state, status_callback=status_callback))
+            else:
+                with ThreadPoolExecutor(max_workers=min(4, len(fn_calls))) as pool:
+                    fut_map = {
+                        idx: (
+                            fc.get("name", ""),
+                            pool.submit(_execute_agent_tool, fc.get("name", ""), fc.get("args") or {}, state, status_callback),
+                        )
+                        for idx, fc in fn_calls
+                    }
+                    for idx, (fname, fut) in fut_map.items():
+                        try:
+                            results_map[idx] = (fname, fut.result(timeout=35))
+                        except Exception as exc:
+                            results_map[idx] = (fname, {"error": str(exc)})
+
+            fn_resp_parts = [
+                {
+                    "functionResponse": {
+                        "name": results_map[idx][0],
+                        "response": {"result": results_map[idx][1]},
+                    }
+                }
+                for idx, _ in fn_calls
+            ]
+            contents.append({"role": "user", "parts": fn_resp_parts})
+
+        if model_failed_auth:
+            break
+
+    return None, "", last_err
+
+
+def _run_openai_compat_agent(
+    provider_name: str,
+    endpoint_url: str,
+    key: str,
+    model: str,
+    sys_prompt: str,
+    prior_messages: list[dict],
+    user_query: str,
+    state: dict[str, Any],
+    status_callback=None,
+) -> tuple[str | None, str, str]:
+    key = _clean_api_key(key)
+    if not key or key in _FAILED_LLM_KEYS:
+        return None, "", f"{provider_name} API anahtarı tanımlı veya geçerli değil."
+
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    messages = _build_openai_messages(sys_prompt, prior_messages, user_query)
+    tools = _openai_tools_payload()
+
+    for _round in range(4):
+        body = {
+            "model": model,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": 0.5,
+            "max_tokens": 4096,
+        }
+        try:
+            r = requests.post(endpoint_url, headers=headers, json=body, timeout=25)
+        except Exception as exc:
+            return None, "", f"{provider_name} ağ hatası ({model}): {exc}"
+
+        if r.status_code in (401, 403):
+            _FAILED_LLM_KEYS.add(key)
+            return None, "", f"{provider_name} API {r.status_code}: Geçersiz veya yetkisiz anahtar."
+        if r.status_code == 429:
+            return None, "", f"{provider_name} API 429: Kota/hız limiti aşıldı."
+        if r.status_code != 200:
+            return None, "", f"{provider_name} API {r.status_code} ({model}): {r.text[:180]}"
+
+        choice_msg = r.json().get("choices", [{}])[0].get("message", {})
+        tool_calls = choice_msg.get("tool_calls") or []
+
+        if not tool_calls:
+            text = (choice_msg.get("content") or "").strip()
+            if text:
+                return text, f"{provider_name} ({model}) · Ajan Modu", ""
+            return None, "", f"{provider_name} ({model}) boş yanıt döndürdü."
+
+        messages.append(choice_msg)
+        for tc in tool_calls:
+            fn = tc.get("function") or {}
+            fname = fn.get("name", "")
+            raw_args = fn.get("arguments") or "{}"
             try:
-                r = requests.post(url, headers=headers, json=body, timeout=15)
-                if r.status_code == 200:
-                    text = r.json()["choices"][0]["message"]["content"].strip()
-                    if text:
-                        return text, f"OpenAI ({model}) + Canlı Quant Telemetri"
-                elif r.status_code in (401, 403):
-                    _FAILED_LLM_KEYS.add(key)
+                fargs = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
             except Exception:
-                pass
+                fargs = {}
+            res = _execute_agent_tool(fname, fargs, state, status_callback=status_callback)
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tc.get("id", ""),
+                "name": fname,
+                "content": json.dumps(res, ensure_ascii=False, default=str),
+            })
 
-    return None, "Yerleşik Kurumsal Quant & Hafıza Motoru"
+    return None, "", f"{provider_name} ({model}) maksimum araç turunu aştı."
+
+
+def _call_agentic_llm(
+    user_query: str,
+    prior_messages: list[dict],
+    memory_data: dict,
+    cfg: dict,
+    status_callback=None,
+) -> tuple[str | None, str, dict[str, Any], str]:
+    """Yapılandırılan Bulut LLM'i gerçek araç çağırma (tool-calling) ajan döngüsüyle çalıştırır."""
+    state: dict[str, Any] = {"symbols": [], "telemetry_cards": [], "tools_used": []}
+    sys_prompt = _build_agent_system_prompt(memory_data)
+    provider = cfg.get("provider", "auto")
+    errors: list[str] = []
+
+    if provider in ("auto", "gemini") and _clean_api_key(cfg.get("gemini_api_key")):
+        txt, eng, err = _run_gemini_agent(sys_prompt, prior_messages, user_query, cfg, state, status_callback=status_callback)
+        if txt:
+            return txt, eng, state, ""
+        if err:
+            errors.append(err)
+
+    if provider in ("auto", "groq") and _clean_api_key(cfg.get("groq_api_key")):
+        txt, eng, err = _run_openai_compat_agent(
+            "Groq",
+            "https://api.groq.com/openai/v1/chat/completions",
+            cfg.get("groq_api_key", ""),
+            cfg.get("groq_model", "llama-3.3-70b-versatile").strip(),
+            sys_prompt,
+            prior_messages,
+            user_query,
+            state,
+            status_callback=status_callback,
+        )
+        if txt:
+            return txt, eng, state, ""
+        if err:
+            errors.append(err)
+
+    if provider in ("auto", "openai") and _clean_api_key(cfg.get("openai_api_key")):
+        txt, eng, err = _run_openai_compat_agent(
+            "OpenAI",
+            "https://api.openai.com/v1/chat/completions",
+            cfg.get("openai_api_key", ""),
+            cfg.get("openai_model", "gpt-4o").strip(),
+            sys_prompt,
+            prior_messages,
+            user_query,
+            state,
+            status_callback=status_callback,
+        )
+        if txt:
+            return txt, eng, state, ""
+        if err:
+            errors.append(err)
+
+    return None, "", state, " | ".join(errors)
 
 
 # ─── 9. ANA ORKESTRASYON FONKSİYONU ───
-def ask_ai_analyst(user_query: str) -> dict:
+def ask_ai_analyst(user_query: str, status_callback=None) -> dict:
     """
-    Kullanıcının sorusunu alır:
-    1. Aktif oturum bağlamını ve kalıcı hafızayı yükler,
-    2. Sembolleri ve soru niyetini çözümler,
-    3. Canlı piyasa, bilanço, Dip Avcısı, Üçlü Bariyer AI ve FIFO portföy verilerini toplar,
-    4. Bulut LLM (aktifse) veya Yerleşik Kurumsal Quant Muhakeme Motoru ile yanıt üretir,
-    5. Sohbet geçmişine ve hafızaya kaydeder.
+    Kullanıcının mesajını alır:
+    1. Aktif oturum geçmişini ve niyet/sembol ön analizini çıkarır,
+    2. Bulut LLM (Gemini / Groq / OpenAI) aktifse araç-çağırmalı gerçek çok turlu ajan döngüsünü çalıştırır
+       (selamlaşma ve kavramsal sorularda araç çağırmaz, sadece ihtiyaç duyduğu hisse/VIX/portföy verisini çeker),
+    3. Bulut LLM yoksa veya hata verirse akıllı yerel yedeğe (small-talk dahil) düşer ve API uyarısını şeffaf iletir,
+    4. Sohbet geçmişine kaydedip sonucu döndürür.
     """
     active_sess = get_active_session()
+    prior_messages = list(active_sess.get("messages", []))
     ctx_syms = active_sess.get("context_symbols", [])
     symbols, intent, used_context = extract_symbols_and_intent(user_query, ctx_syms)
 
-    # Kullanıcı mesajını oturuma kaydet
-    append_chat_message(role="user", content=user_query, symbols=symbols)
-
-    # Canlı telemetri verilerini paralel olarak topla
-    intel_map: dict[str, dict] = {}
-    telemetry_cards: list[dict] = []
-    if symbols:
-        with ThreadPoolExecutor(max_workers=min(4, len(symbols))) as pool:
-            futures = {s: pool.submit(collect_symbol_intelligence, s) for s in symbols}
-            for s in symbols:
-                try:
-                    intel_map[s] = futures[s].result(timeout=30)
-                except Exception:
-                    intel_map[s] = {"symbol": s, "valid": False}
-
-    for s in symbols:
-        s_intel = intel_map.get(s, {})
-        if s_intel.get("valid"):
-            dip = s_intel.get("dip") or {}
-            fnd = s_intel.get("fundamentals") or {}
-            telemetry_cards.append({
-                "symbol": s,
-                "name": s_intel.get("name", s),
-                "currency": s_intel.get("currency", "$"),
-                "price": s_intel.get("price"),
-                "daily_chg_pct": s_intel.get("daily_chg_pct"),
-                "rsi14": s_intel.get("rsi14"),
-                "forward_pe": fnd.get("forward_pe"),
-                "state_badge": dip.get("state_badge", "—"),
-                "zone1": f"{s_intel.get('currency', '$')}{dip.get('zone1_low', 0):.2f}–{s_intel.get('currency', '$')}{dip.get('zone1_high', 0):.2f}" if dip else "—",
-                "target1": f"{s_intel.get('currency', '$')}{dip.get('target1', 0):.2f}" if dip else "—",
-                "stop": f"{s_intel.get('currency', '$')}{dip.get('stop_level', 0):.2f}" if dip else "—",
-            })
-
-    regime_info = get_market_regime_summary()
-    portfolio_intel = collect_portfolio_intelligence() if intent == "PORTFOLIO_FIFO" or "MU" in symbols else {}
     memory_data = load_ai_memory()
     cfg = load_ai_provider_config()
+    has_cloud_key = any([
+        _clean_api_key(cfg.get("gemini_api_key")),
+        _clean_api_key(cfg.get("groq_api_key")),
+        _clean_api_key(cfg.get("openai_api_key")),
+    ])
 
-    # Önce Bulut LLM (Gemini / Groq / OpenAI) dene, yoksa/hata verirse Yerleşik Quant Motorunu çalıştır
-    response_text = None
-    engine_label = "Yerleşik Kurumsal Quant & Hafıza Motoru"
+    response_text: str | None = None
+    engine_label = ""
+    telemetry_cards: list[dict] = []
+    tools_used: list[str] = []
+    final_symbols: list[str] = list(symbols)
+    api_warning = ""
 
-    if any([cfg.get("gemini_api_key"), cfg.get("groq_api_key"), cfg.get("openai_api_key")]):
-        sys_p, usr_p = _build_llm_system_and_user_prompt(
+    # 1) Ajan Modu (Bulut LLM aktifse ön-tarama yapmadan LLM'in kendi karar vermesine izin ver)
+    if has_cloud_key:
+        if status_callback:
+            try:
+                status_callback("🧠 Mesajın değerlendiriliyor...")
+            except Exception:
+                pass
+        response_text, engine_label, agent_state, api_err = _call_agentic_llm(
             user_query=user_query,
-            intent=intent,
-            symbols=symbols,
-            intel_map=intel_map,
-            portfolio_intel=portfolio_intel,
-            regime_info=regime_info,
+            prior_messages=prior_messages,
             memory_data=memory_data,
-            recent_messages=active_sess.get("messages", []),
+            cfg=cfg,
+            status_callback=status_callback,
         )
-        response_text, engine_label = _call_cloud_llm(sys_p, usr_p, cfg)
+        if response_text:
+            telemetry_cards = agent_state.get("telemetry_cards", [])
+            tools_used = agent_state.get("tools_used", [])
+            if agent_state.get("symbols"):
+                final_symbols = agent_state["symbols"]
+        elif api_err:
+            api_warning = api_err
 
+    # 2) Yedek / Yerel Quant Motoru (Anahtar yoksa veya Bulut LLM hata verdiyse)
     if not response_text:
+        intel_map: dict[str, dict] = {}
+        regime_info: dict = {}
+        portfolio_intel: dict = {}
+
+        if intent == "SMALL_TALK" or (intent == "GENERAL_QA" and not symbols):
+            final_symbols = []
+            engine_label = "Doğal Sohbet & Rehberlik"
+        elif intent == "MACRO_OVERVIEW":
+            final_symbols = []
+            if status_callback:
+                try:
+                    status_callback("🌍 Makro piyasa ve VIX rejimi kontrol ediliyor...")
+                except Exception:
+                    pass
+            regime_info = get_market_regime_summary()
+            tools_used = ["VIX & Piyasa Rejimi"]
+            engine_label = "Makro Rejim Motoru (Canlı Veri)"
+        else:
+            if symbols:
+                if status_callback:
+                    try:
+                        status_callback(f"🔍 {', '.join(symbols)} için canlı quant verileri çekiliyor...")
+                    except Exception:
+                        pass
+                with ThreadPoolExecutor(max_workers=min(4, len(symbols))) as pool:
+                    futures = {s: pool.submit(collect_symbol_intelligence, s) for s in symbols}
+                    for s in symbols:
+                        try:
+                            intel_map[s] = futures[s].result(timeout=30)
+                        except Exception:
+                            intel_map[s] = {"symbol": s, "valid": False}
+
+                for s in symbols:
+                    s_intel = intel_map.get(s, {})
+                    card = _make_telemetry_card(s, s_intel)
+                    if card:
+                        telemetry_cards.append(card)
+                tools_used = [f"{s} Canlı Veri" for s in symbols]
+
+            regime_info = get_market_regime_summary()
+            if intent == "PORTFOLIO_FIFO" or "MU" in symbols:
+                portfolio_intel = collect_portfolio_intelligence()
+                tools_used.append("Midas FIFO Portföy")
+            engine_label = "Yerleşik Kurumsal Quant & Hafıza Motoru"
+
         response_text = _synthesize_institutional_response(
             user_query=user_query,
             intent=intent,
@@ -2355,21 +2968,26 @@ def ask_ai_analyst(user_query: str) -> dict:
             regime_info=regime_info,
             memory_data=memory_data,
         )
-        engine_label = "Kurumsal Quant & Hafıza Motoru (Canlı Veri)"
 
-    # Yanıtı oturuma kaydet
+    # Kullanıcı mesajını ve asistan yanıtını oturuma kaydet
+    user_syms = final_symbols if (final_symbols and intent not in ("SMALL_TALK", "MACRO_OVERVIEW")) else []
+    append_chat_message(role="user", content=user_query, symbols=user_syms)
     append_chat_message(
         role="assistant",
         content=response_text,
-        symbols=symbols,
+        symbols=user_syms,
         engine=engine_label,
         telemetry_cards=telemetry_cards,
+        tools_used=tools_used,
+        api_warning=api_warning,
     )
 
     return {
         "response": response_text,
-        "symbols": symbols,
+        "symbols": user_syms,
         "intent": intent,
         "engine": engine_label,
         "telemetry_cards": telemetry_cards,
+        "tools_used": tools_used,
+        "api_warning": api_warning,
     }

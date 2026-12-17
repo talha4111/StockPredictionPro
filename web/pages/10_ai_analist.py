@@ -1,12 +1,11 @@
 """
 Sayfa 10: 🧠 AI Uzman Analist & Kalıcı Hafıza Merkezi
-Soru odaklı kurumsal muhakeme motoru, tek tıkla anında yanıt paneli ve
-tıklayınca açılan (kompakt) hafıza/sohbet mimarisi.
+Gerçek araç-çağırmalı (agentic) çok turlu yapay zekâ stratejisti, akışkan sohbet baloncukları
+ve tıklayınca açılan kalıcı hafıza/oturum mimarisi.
 """
 import os
 import sys
 import streamlit as st
-import streamlit.components.v1 as _components
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if PROJECT_ROOT not in sys.path:
@@ -94,8 +93,8 @@ st.markdown(
 
 # ─── ÜST BAŞLIK & KOMPAKT DURUM ŞERİDİ ───
 page_header(
-    "🧠 AI Uzman Analist · Soru Odaklı Quant Stratejist",
-    "Sorduğun soruya doğrudan odaklanan, canlı Fibonacci/RSI/Bilanço ve Wall Street hedeflerini sentezleyen kurumsal analist masası.",
+    "🧠 AI Uzman Stratejist · Doğal Sohbet & Canlı Quant Ajan",
+    "Selamlaşmadan karmaşık hisse ve FIFO portföy stratejilerine kadar mesajının amacını anlayan, ihtiyaç duyduğunda canlı veri araçlarını çağıran akıllı analist.",
 )
 
 mem_data = load_ai_memory()
@@ -106,150 +105,149 @@ ai_cfg = load_ai_provider_config()
 mem_count = len(mem_data.get("memory_notes", []))
 ctx_syms = active_session.get("context_symbols", []) or mem_data.get("last_context", {}).get("last_symbols", [])
 has_cloud_key = any([ai_cfg.get("gemini_api_key"), ai_cfg.get("groq_api_key"), ai_cfg.get("openai_api_key")])
-engine_status_txt = "Bulut LLM + Canlı Quant" if has_cloud_key else "Soru Odaklı Quant & Hafıza Motoru"
+engine_status_txt = "Bulut LLM Ajanı + Canlı Araçlar" if has_cloud_key else "Yerleşik Quant & Sohbet Motoru"
 
-st.markdown(
-    f"""
-    <div class='spp-card' style='padding:10px 14px; margin-bottom:10px;'>
-        <div class='spp-row'>
-            <div style='display:flex; gap:8px; flex-wrap:wrap; align-items:center;'>
-                {badge(f"🧠 Kalıcı Hafıza ({mem_count} Kayıt)", GREEN)}
-                {badge(f"⚡ {engine_status_txt}", ACCENT)}
-                {badge(f"🎯 Aktif Hisseler: {', '.join(ctx_syms[:5])}" if ctx_syms else "🎯 Bağlam: Genel Piyasa", BLUE)}
+top_c1, top_c2 = st.columns([4.4, 1])
+with top_c1:
+    st.markdown(
+        f"""
+        <div class='spp-card' style='padding:10px 14px; margin-bottom:10px;'>
+            <div class='spp-row'>
+                <div style='display:flex; gap:8px; flex-wrap:wrap; align-items:center;'>
+                    {badge(f"🧠 Kalıcı Hafıza ({mem_count} Kayıt)", GREEN)}
+                    {badge(f"⚡ {engine_status_txt}", ACCENT)}
+                    {badge(f"🎯 Bağlam: {', '.join(ctx_syms[:5])}" if ctx_syms else "🎯 Bağlam: Genel Sohbet", BLUE)}
+                </div>
+                <div class='spp-muted' style='font-size:0.82rem;'>Oturum: <b>{esc(active_session.get('title', 'Ana Masa'))}</b></div>
             </div>
-            <div class='spp-muted' style='font-size:0.82rem;'>Oturum: <b>{esc(active_session.get('title', 'Ana Masa'))}</b></div>
         </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+        """,
+        unsafe_allow_html=True,
+    )
+with top_c2:
+    if st.button("🔄 Yeni Sohbet", key="btn_new_sess_top", use_container_width=True, help="Kalıcı hafızayı koruyarak temiz bir sohbet sayfası açar."):
+        create_new_session()
+        st.session_state.pop("active_answer_data", None)
+        st.rerun()
 
 tab_chat, tab_memory, tab_settings = st.tabs([
-    "💬 Uzman Analist Masası",
+    "💬 Stratejist Sohbeti",
     f"🧠 Kalıcı Hafıza & Oturumlar ({mem_count})",
     "⚙️ AI Motoru Ayarları",
 ])
 
 
-def _render_structured_answer(ans: dict, key_suffix: str):
-    """
-    Asistan yanıtını sade ve düzenli çizer:
-    - Doğrudan cevap (özet ve hedef seviyeler) hemen görünür.
-    - Detaylı tablolar ve senaryo haritası ('<!-- DETAILS_SPLIT -->' sonrası) tıklayınca büyüyen kutuda yer alır.
-    - Canlı telemetri rozetleri ve Hafızaya Sabitle butonu alt şeritte kompakt durur.
-    """
-    meta = []
-    if ans.get("timestamp"):
-        meta.append(f"🕒 {ans['timestamp']}")
-    if ans.get("symbols"):
-        meta.append(f"📌 {', '.join(ans['symbols'])}")
-    if ans.get("engine"):
-        meta.append(f"⚡ {ans['engine']}")
-    if meta:
-        st.caption(" · ".join(meta))
-
-    raw_content = ans.get("content", "") or ans.get("response", "")
+def _render_assistant_bubble(msg: dict, key_suffix: str):
+    """Asistan baloncuğunun içeriğini, araç rozetlerini ve opsiyonel telemetri özetini çizer."""
+    raw_content = msg.get("content", "") or msg.get("response", "")
     if "<!-- DETAILS_SPLIT -->" in raw_content:
         main_part, detail_part = raw_content.split("<!-- DETAILS_SPLIT -->", 1)
         st.markdown(esc_dollars(main_part.strip()))
         if detail_part.strip():
-            with st.expander("📐 Detaylı Teknik Tablo, Çarpanlar & Senaryo Haritası (Tıkla & Büyüt)", expanded=False):
+            with st.expander("📐 Detaylı Teknik Tablo, Çarpanlar & Senaryo Haritası", expanded=False):
                 st.markdown(esc_dollars(detail_part.strip()))
     else:
         st.markdown(esc_dollars(raw_content))
 
-    t_cards = ans.get("telemetry_cards", [])
-    c_a, c_b = st.columns([3.2, 1])
-    with c_a:
-        if t_cards:
-            with st.expander(f"📊 Canlı Piyasa Telemetri Özeti ({len(t_cards)} Hisse — Tıkla & Büyüt)", expanded=False):
-                for tc in t_cards:
-                    cur = tc.get("currency", "$")
-                    fpe_txt = f"{tc['forward_pe']:.1f}x" if tc.get("forward_pe") else "—"
-                    st.markdown(esc_dollars(
-                        f"**`{tc['symbol']}`** — **{cur}{tc.get('price', 0):,.2f}** ({tc.get('daily_chg_pct', 0):+.2f}%) · "
-                        f"RSI: **{tc.get('rsi14', 0):.0f}** · İleri F/K: **{fpe_txt}** · {tc.get('state_badge', '—')} · "
-                        f"1. Kademe: `{tc.get('zone1', '—')}` · Hedef: `{tc.get('target1', '—')}` · Stop: `{tc.get('stop', '—')}`"
-                    ))
-    with c_b:
-        if st.button("📌 Hafızaya Sabitle", key=f"pin_{key_suffix}", use_container_width=True):
-            syms = ans.get("symbols", [])
-            add_memory_note(
-                title=f"Sabitlenen Analiz: {', '.join(syms) if syms else 'Strateji'} ({ans.get('timestamp', 'Canlı')})",
-                content=raw_content.replace("<!-- DETAILS_SPLIT -->", " ")[:500].replace("\n", " "),
-                category="SABITLENEN_ANALIZ",
-                symbols=syms,
-                pinned=True,
-            )
-            st.toast("Analiz kalıcı hafızaya sabitlendi!", icon="🧠")
+    if msg.get("api_warning"):
+        st.warning(f"⚠️ {msg['api_warning']} — yerleşik quant motoruyla yanıtlandı.")
+
+    meta = []
+    if msg.get("timestamp"):
+        meta.append(f"🕒 {msg['timestamp']}")
+    if msg.get("engine"):
+        meta.append(f"⚡ {msg['engine']}")
+    if msg.get("tools_used"):
+        meta.append(f"🔧 {', '.join(msg['tools_used'])}")
+    if meta:
+        st.caption(" · ".join(meta))
+
+    t_cards = msg.get("telemetry_cards", [])
+    show_pin = bool(t_cards) or len(raw_content.strip()) > 120
+    if t_cards or show_pin:
+        c_a, c_b = st.columns([3.4, 1])
+        with c_a:
+            if t_cards:
+                with st.expander(f"📊 Kullanılan Canlı Piyasa Verisi ({len(t_cards)} Hisse)", expanded=False):
+                    for tc in t_cards:
+                        cur = tc.get("currency", "$")
+                        fpe_txt = f"{tc['forward_pe']:.1f}x" if tc.get("forward_pe") else "—"
+                        st.markdown(esc_dollars(
+                            f"**`{tc['symbol']}`** — **{cur}{tc.get('price', 0):,.2f}** ({tc.get('daily_chg_pct', 0):+.2f}%) · "
+                            f"RSI: **{tc.get('rsi14', 0):.0f}** · İleri F/K: **{fpe_txt}** · {tc.get('state_badge', '—')} · "
+                            f"1. Kademe: `{tc.get('zone1', '—')}` · Hedef: `{tc.get('target1', '—')}` · Stop: `{tc.get('stop', '—')}`"
+                        ))
+        with c_b:
+            if show_pin and st.button("📌 Sabitle", key=f"pin_{key_suffix}", use_container_width=True):
+                syms = msg.get("symbols", [])
+                add_memory_note(
+                    title=f"Sabitlenen Analiz: {', '.join(syms) if syms else 'Strateji'} ({msg.get('timestamp', 'Canlı')})",
+                    content=raw_content.replace("<!-- DETAILS_SPLIT -->", " ")[:500].replace("\n", " "),
+                    category="SABITLENEN_ANALIZ",
+                    symbols=syms,
+                    pinned=True,
+                )
+                st.toast("Analiz kalıcı hafızaya sabitlendi!", icon="🧠")
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# SEKME 1: SADE, HIZLI & SORU ODAKLI UZMAN ANALİST MASASI
+# SEKME 1: AKIŞKAN SOHBET BALONCUKLU AI STRATEJİST MASASI
 # ═══════════════════════════════════════════════════════════════════════
 with tab_chat:
-    # ─── 1. HEDEF HİSSE SEÇİCİ & TEK TIKLA SORU ODAKLI ANALİZ ÇUBUĞU ───
+    triggered_query: str | None = None
+
+    # ─── 1. İSTEĞE BAĞLI HIZLI HİSSE ANALİZİ & HAZIR SORULAR (KOMPAKT KUTU) ───
     DEFAULT_WATCHLIST = ["MU", "SNDK", "COHR", "DRAM", "TTWO", "MRVL", "VST", "BE", "RKLB", "AVGO", "NVDA", "EOG", "SARAE.IS", "AMD", "PLTR", "TSLA", "AAPL", "MSFT"]
     default_sel = [s for s in (ctx_syms[:3] if ctx_syms else ["MU", "COHR", "MRVL"]) if s in DEFAULT_WATCHLIST] or ["MU", "COHR"]
 
-    sel_col1, sel_col2, sel_col3 = st.columns([2.8, 1.3, 0.9])
-    with sel_col1:
-        selected_tickers = st.multiselect(
-            "🎯 Hızlı Analiz İçin Hedef Hisse(ler)",
-            options=DEFAULT_WATCHLIST,
-            default=default_sel,
-            help="Aşağıdaki tek tık analiz butonları burada seçtiğin hisse(ler) için anında canlı hesaplama yapar.",
-        )
-    with sel_col2:
-        custom_ticker = st.text_input(
-            "➕ Özel Sembol Ekle",
-            placeholder="Örn: SMCI, THYAO.IS",
-            help="Listede olmayan bir ABD veya BIST (.IS) hissesi yazabilirsin.",
-        )
-    with sel_col3:
-        st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
-        if st.button("🔄 Yeni Masa", key="btn_new_sess_top", use_container_width=True, help="Kalıcı hafızayı koruyarak temiz bir sohbet sayfası açar."):
-            create_new_session()
-            st.session_state.pop("active_answer_data", None)
-            st.rerun()
+    with st.expander("⚡ Tek Tık Hızlı Hisse Analizi & Hazır Sorular (İsteğe Bağlı)", expanded=False):
+        sel_col1, sel_col2 = st.columns([2.8, 1.3])
+        with sel_col1:
+            selected_tickers = st.multiselect(
+                "🎯 Hızlı Analiz İçin Hedef Hisse(ler)",
+                options=DEFAULT_WATCHLIST,
+                default=default_sel,
+                help="Aşağıdaki tek tık analiz butonları burada seçtiğin hisse(ler) için anında canlı hesaplama yapar.",
+            )
+        with sel_col2:
+            custom_ticker = st.text_input(
+                "➕ Özel Sembol Ekle",
+                placeholder="Örn: SMCI, THYAO.IS",
+                help="Listede olmayan bir ABD veya BIST (.IS) hissesi yazabilirsin.",
+            )
 
-    target_List = list(selected_tickers)
-    if custom_ticker.strip():
-        for ct in custom_ticker.replace(";", ",").split(","):
-            ct_clean = ct.strip().upper()
-            if ct_clean and ct_clean not in target_List:
-                target_List.append(ct_clean)
-    if not target_List:
-        target_List = ["MU", "COHR"]
-    target_str = ", ".join(target_List)
+        target_List = list(selected_tickers)
+        if custom_ticker.strip():
+            for ct in custom_ticker.replace(";", ",").split(","):
+                ct_clean = ct.strip().upper()
+                if ct_clean and ct_clean not in target_List:
+                    target_List.append(ct_clean)
+        if not target_List:
+            target_List = ["MU", "COHR"]
+        target_str = ", ".join(target_List)
 
-    # Tek Tıkla Odaklı Sorular (Uzun paragraf göstermez; tıklayınca doğrudan ilgili soruyu çalıştırıp cevaba atar)
-    b1, b2, b3, b4, b5, b6 = st.columns(6)
-    triggered_query: str | None = None
+        b1, b2, b3, b4, b5, b6 = st.columns(6)
+        with b1:
+            if st.button("📈 Yükselişi Korur mu?", key="qa_dir", use_container_width=True):
+                triggered_query = f"{target_str} yükselişi koruyarak ilerleyecek mi, yoksa daha da düşme ihtimali var mı?"
+        with b2:
+            if st.button("📉 Şişti mi / Kaça Düşer?", key="qa_pull", use_container_width=True):
+                triggered_query = f"{target_str} şu anda çok şişti mi ve toparlayıp ortalama kaçlara düşer?"
+        with b3:
+            if st.button("🏦 Uzman Analist & Hedef", key="qa_anl", use_container_width=True):
+                triggered_query = f"{target_str} için uzman analistlerin görüşleri, hedef fiyat aralığı ve son kurum tavsiyeleri neler?"
+        with b4:
+            if st.button("⚔️ Hisseleri Kıyasla", key="qa_cmp", use_container_width=True):
+                cmp_syms = target_str if len(target_List) >= 2 else "COHR, MRVL, BE, RKLB"
+                triggered_query = f"{cmp_syms} hisselerini güncel verilerle kıyasla, hangisi daha güçlü ve alınır?"
+        with b5:
+            if st.button("📅 Bilanço & Takvim", key="qa_earn", use_container_width=True):
+                triggered_query = f"{target_str} bilanço sonuçları ne durumda, beklentileri aştı mı ve sıradaki bilanço takvimi ne?"
+        with b6:
+            if st.button("💼 Midas FIFO Portföyüm", key="qa_fifo", use_container_width=True):
+                triggered_query = "Midas portföyümdeki MU lotlarımı, FIFO kuralına göre ilk satılacak lotu ve kâr/zarar durumumu analiz et."
 
-    with b1:
-        if st.button("📈 Yükselişi Korur mu?", key="qa_dir", use_container_width=True, help=f"{target_str} yükselişi koruyarak ilerleyecek mi, daha düşme ihtimali var mı?"):
-            triggered_query = f"{target_str} yükselişi koruyarak ilerleyecek mi, yoksa daha da düşme ihtimali var mı?"
-    with b2:
-        if st.button("📉 Şişti mi / Kaça Düşer?", key="qa_pull", use_container_width=True, help=f"{target_str} şu anda çok şişti mi, kar satışıyla toparlayıp ortalama kaçlara düşer?"):
-            triggered_query = f"{target_str} şu anda çok şişti mi ve toparlayıp ortalama kaçlara düşer?"
-    with b3:
-        if st.button("🏦 Uzman Analist & Hedef", key="qa_anl", use_container_width=True, help=f"{target_str} için Wall Street uzman analistlerin görüşleri, hedef fiyatları ve son reytingleri ne?"):
-            triggered_query = f"{target_str} için uzman analistlerin görüşleri, hedef fiyat aralığı ve son kurum tavsiyeleri neler?"
-    with b4:
-        if st.button("⚔️ Hisseleri Kıyasla", key="qa_cmp", use_container_width=True, help="Seçili hisseleri güncel verilerle kıyasla ve en güçlü adayları seç"):
-            cmp_syms = target_str if len(target_List) >= 2 else "COHR, MRVL, BE, RKLB"
-            triggered_query = f"{cmp_syms} hisselerini güncel verilerle kıyasla, hangisi daha güçlü ve alınır?"
-    with b5:
-        if st.button("📅 Bilanço & Takvim", key="qa_earn", use_container_width=True, help=f"{target_str} bilanço sonuçları, rehberlik (guidance) ve gelecek bilanço takvimi ne durumda?"):
-            triggered_query = f"{target_str} bilanço sonuçları ne durumda, beklentileri aştı mı ve sıradaki bilanço takvimi ne?"
-    with b6:
-        if st.button("💼 Midas FIFO Portföyüm", key="qa_fifo", use_container_width=True, help="Midas portföyümdeki MU lotlarımı, FIFO kuralına göre ilk satılacak lotu ve kâr/zarar durumumu analiz et"):
-            triggered_query = "Midas portföyümdeki MU lotlarımı, FIFO kuralına göre ilk satılacak lotu ve kâr/zarar durumumu analiz et."
-
-    # ─── 2. HAZIR KISAYOL SORULARI & HAFIZA ÖZETİ (KAPALI KUTU — TIKLAYINCA BÜYÜR) ───
-    with st.expander("⚡ Hazır Kısayol Soruları & Kayıtlı Hafıza Özeti (Tıkla & Büyüt)", expanded=False):
-        st.caption("Sayfada kalabalık yapmaması için hazır detaylı sorular ve hafıza notları burada toplanmıştır. İstediğin soruya tıkladığında yanıt hemen üstteki ana ekranda açılır:")
+        st.divider()
         preset_questions = [
             ("🔬 Micron (MU) Dip & Trend Analizi", "MU uzun düşüşlerden sonra yükselişe başladı ama bu yükselişi koruyarak ilerleyecek mi, daha da düşme ihtimali var mı?"),
             ("🚀 COHR, MRVL & BE Ralli ve Soğuma Testi", "COHR, MRVL ve BE güzel artış yakaladılar; şu anda çok şiştiler mi, toparlayıp ortalama kaçlara düşerler ve uzman analist görüşleri ne?"),
@@ -263,124 +261,66 @@ with tab_chat:
                 if st.button(f"▶️ {short_lbl}", key=f"preset_q_{idx}", use_container_width=True, help=full_q):
                     triggered_query = full_q
 
-        if mem_data.get("memory_notes"):
-            st.markdown("---")
-            st.caption("🧠 **Kalıcı Hafızadaki Son Kayıtlar (Özet):**")
-            for mn in mem_data.get("memory_notes", [])[:4]:
-                st.markdown(f"* **`[{mn.get('date', '')}] {mn.get('title', '')}`** — _{esc_dollars(mn.get('content', '')[:140])}..._")
+    # ─── 2. AKIŞKAN SOHBET AKIŞI (BALONCUKLAR) ───
+    messages = active_session.get("messages", [])
+    sess_id = active_session.get("id", "s")
 
-    # ─── 3. SERBEST SORU GİRİŞ ÇUBUĞU ───
+    if not messages:
+        with st.chat_message("assistant", avatar="🧠"):
+            st.markdown(
+                "Selam Talha! 👋 Ben **StockPredictionPro AI Stratejist**'in.\n\n"
+                "Benimle normal sohbet edebilir, kavramsal finans soruları sorabilir ya da istediğin ABD / BIST hissesini analiz ettirebilirsin. "
+                "Ben sadece gerçekten ihtiyaç duyduğumda canlı piyasa, bilanço veya FIFO araçlarını çalıştırıyorum."
+            )
+        st.caption("Hızlı başlamak için bir örnek seçebilir veya alttaki kutuya yazabilirsin:")
+        sc1, sc2, sc3, sc4 = st.columns(4)
+        with sc1:
+            if st.button("🌍 Piyasa & VIX durumu", key="start_macro", use_container_width=True):
+                triggered_query = "Bugün genel piyasa ve VIX korku rejimi nasıl?"
+        with sc2:
+            if st.button("🔬 MU ne durumda?", key="start_mu", use_container_width=True):
+                triggered_query = "MU bugün nasıl, kritik seviyeleri neler?"
+        with sc3:
+            if st.button("💼 Midas FIFO portföyüm", key="start_fifo", use_container_width=True):
+                triggered_query = "Midas FIFO portföyümü özetler misin?"
+        with sc4:
+            if st.button("🎯 Bugün fırsat var mı?", key="start_opp", use_container_width=True):
+                triggered_query = "Bugün takip listemizde en güçlü fırsatlar hangileri?"
+    else:
+        for i, msg in enumerate(messages):
+            role = msg.get("role", "user")
+            if role == "user":
+                with st.chat_message("user", avatar="🧑‍💻"):
+                    st.markdown(esc_dollars(msg.get("content", "")))
+                    if msg.get("timestamp"):
+                        st.caption(f"🕒 {msg['timestamp']}")
+            else:
+                with st.chat_message("assistant", avatar="🧠"):
+                    _render_assistant_bubble(msg, f"{sess_id}_{i}_{msg.get('id', i)}")
+
+    # ─── 3. ALTTAKİ SOHBET GİRİŞ ÇUBUĞU ───
     user_input = st.chat_input(
-        "Sorunu doğal dille yaz (Örn: COHR şu anda çok şişti mi, ortalama kaça düşer? / MU yükselişi korur mu? / MRVL uzman analist hedefleri ne?)"
+        "Mesajını doğal dille yaz... (Örn: Selam / MU bugün nasıl? / RSI 30 ne demek? / Portföyümü incele)"
     )
     if user_input:
         triggered_query = user_input
 
-    # Eğer bekleyen bir sorgu tetiklendiyse tek adımda (çift rerun yapmadan) hemen çalıştır ve aktif yanıt paneline koy
     if "ai_pending_query" in st.session_state and not triggered_query:
         triggered_query = st.session_state.pop("ai_pending_query")
 
-    st.markdown("<div id='active-analyst-answer-box'></div>", unsafe_allow_html=True)
-
     if triggered_query:
-        with st.spinner(f"🔍 '{triggered_query[:75]}...' için canlı fiyat, Fibonacci durakları, RSI ve analist hedefleri hesaplanıyor..."):
-            res = ask_ai_analyst(triggered_query)
-            st.session_state["active_answer_data"] = {
-                "question": triggered_query,
-                "content": res.get("response", ""),
-                "symbols": res.get("symbols", []),
-                "engine": res.get("engine", ""),
-                "telemetry_cards": res.get("telemetry_cards", []),
-                "timestamp": "Şimdi (Canlı)",
-            }
-            # Güncel oturumu yeniden oku ki geçmiş listesi de güncellensin
-            active_session = get_active_session()
+        with st.chat_message("user", avatar="🧑‍💻"):
+            st.markdown(esc_dollars(triggered_query))
 
-        # Yanıt üretildiği anda doğrudan aktif cevap kutusuna kaydır
-        _components.html(
-            """
-            <script>
-            setTimeout(function () {
-                const el = window.parent.document.getElementById('active-analyst-answer-box');
-                if (el) { el.scrollIntoView({behavior: 'smooth', block: 'start'}); }
-            }, 150);
-            </script>
-            """,
-            height=0,
-        )
+        with st.chat_message("assistant", avatar="🧠"):
+            with st.status("🧠 Mesajın değerlendiriliyor...", expanded=False) as status_box:
+                res = ask_ai_analyst(
+                    triggered_query,
+                    status_callback=lambda txt: status_box.update(label=txt, state="running"),
+                )
+                status_box.update(label="✅ Hazır", state="complete", expanded=False)
 
-    # ─── 4. AKTİF UZMAN ANALİST YANITI (HEMEN BUTONLARIN ALTINDA AÇIK) ───
-    messages = active_session.get("messages", [])
-    exchanges: list[tuple[dict, dict | None]] = []
-    pending_u = None
-    for m in messages:
-        if m.get("role") == "user":
-            if pending_u is not None:
-                exchanges.append((pending_u, None))
-            pending_u = m
-        else:
-            exchanges.append((pending_u or {"content": "", "timestamp": m.get("timestamp", "")}, m))
-            pending_u = None
-    if pending_u is not None:
-        exchanges.append((pending_u, None))
-
-    active_ans = st.session_state.get("active_answer_data")
-
-    if active_ans:
-        st.markdown(
-            f"""
-            <div class='spp-active-answer-header'>
-                <div>
-                    <span style='color:#10b981; font-weight:700;'>🎯 AKTİF UZMAN ANALİST YANITI</span>
-                    <span style='color:#cbd5e1; font-size:0.9rem; margin-left:8px;'>— {esc(active_ans.get('question', ''))}</span>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        with st.container(border=True):
-            _render_structured_answer(active_ans, "active_top")
-    else:
-        # Henüz bu ekranda yeni bir soruya tıklanmadıysa eski uzun paragrafları ekrana yığma!
-        st.markdown(
-            """
-            <div class='spp-card' style='padding:14px 18px; border-left:4px solid #38bdf8; margin-bottom:10px;'>
-                <div style='font-weight:700; color:#f8fafc; margin-bottom:4px;'>👋 Uzman Analist Masası Hazır</div>
-                <div style='color:#94a3b8; font-size:0.88rem;'>
-                    Yukarıdan hedef hisseni seçip <b>tek tık analiz butonlarından</b> birine basabilir veya alttaki kutudan istediğin soruyu sorabilirsin.
-                    <i>Sayfa karmaşasını önlemek için önceki konuşmalarımız aşağıda başlık halinde kapalı tutulmaktadır; istediğin konuşmaya tıklayarak büyütebilirsin.</i>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    # ─── 5. GEÇMİŞ KONUŞMALARIMIZ (TAMAMI KAPALI SATIRLAR — TIKLAYINCA BÜYÜR) ───
-    # Eğer aktif yanıt en son mesajla aynıysa geçmiş listesinde tekrar etmemek için onu ayır
-    history_items = exchanges[:-1] if (active_ans and exchanges) else exchanges
-
-    if history_items:
-        st.markdown(
-            f"<div class='spp-muted' style='margin:14px 0 6px; font-size:0.86rem;'>"
-            f"🗂️ <b>Geçmiş Konuşmalarımız ({len(history_items)} Kayıt)</b> — <i>Okumak istediğin sorunun üzerine tıklayınca büyür</i>"
-            f"</div>",
-            unsafe_allow_html=True,
-        )
-        sess_id = active_session.get("id", "s")
-        for i, (q_msg, a_msg) in enumerate(reversed(history_items)):
-            q_txt = (q_msg.get("content", "") or "").replace("\n", " ").strip()
-            short_q = q_txt if len(q_txt) <= 92 else q_txt[:89] + "..."
-            ts = q_msg.get("timestamp", "") or (a_msg or {}).get("timestamp", "")
-            syms_badge = f" [{', '.join((a_msg or {}).get('symbols', [])[:3])}]" if (a_msg or {}).get("symbols") else ""
-            exp_title = f"💬 {ts}{syms_badge} — {short_q}" if ts else f"💬 {short_q}"
-
-            with st.expander(exp_title, expanded=False):
-                st.markdown(f"**🧑‍💻 Soru:** {esc_dollars(q_txt)}")
-                st.divider()
-                if a_msg:
-                    _render_structured_answer(a_msg, f"{sess_id}_hist_{i}")
-                else:
-                    st.caption("Bu soruya ait kayıtlı yanıt bulunamadı.")
+        st.rerun()
 
 
 # ═══════════════════════════════════════════════════════════════════════
