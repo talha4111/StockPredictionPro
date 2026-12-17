@@ -3,7 +3,7 @@
   <p><strong>Engine 1: Crypto Futures Microstructure XGBoost Execution · Engine 2: Institutional Equity Factor (v3.1), 6-Layer Unified Verdict, Live News Shock Veto, Triple-Barrier ML & Model Context Protocol (MCP) Server</strong></p>
 
   <p>
-    <a href="https://stockpredictionpro-fejlhzqeqvphuetsafqnun.streamlit.app"><img src="https://img.shields.io/badge/Streamlit_Cloud-Live_Platform-FF4B4B?logo=streamlit&logoColor=white" height="20" alt="Live App" /></a>
+    <a href="https://stockpredictionpro-fejlhzqeqvphuetsafqnun.streamlit.app"><img src="https://img.shields.io/badge/Streamlit_Cloud-Live_App_(Private_Terminal)-FF4B4B?logo=streamlit&logoColor=white" height="20" alt="Live App (Private Terminal)" /></a>
     <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" height="20" alt="Python Version" /></a>
     <a href="#🔌-mcp-server-integration-workbuddy-cline-cursor--claude-desktop"><img src="https://img.shields.io/badge/MCP-Stdio_Server_Ready-7C3AED" height="20" alt="MCP Compatible" /></a>
     <a href="https://glama.ai/mcp/servers/talha4111/StockPredictionPro"><img src="https://glama.ai/mcp/servers/talha4111/StockPredictionPro/badges/score.svg" height="20" alt="Glama MCP Server" /></a>
