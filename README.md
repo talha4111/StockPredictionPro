@@ -6,6 +6,7 @@
   [![Python Version](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
   [![MCP Compatible](https://img.shields.io/badge/MCP-Stdio_Server_Ready-7C3AED)](#🔌-mcp-server-integration-workbuddy-cline-cursor--claude-desktop)
   [![Glama MCP Server](https://glama.ai/mcp/servers/talha4111/StockPredictionPro/badges/score.svg)](https://glama.ai/mcp/servers/talha4111/StockPredictionPro)
+  [![Tencent Cloud Showcase](https://img.shields.io/badge/Tencent_Cloud-Official_WorkBuddy_Showcase-0052D9)](https://www.tencentcloud.com/act/pro/workbuddy-builder-showcase?lang=en#wb-github)
   [![Security](https://img.shields.io/badge/Security-PBKDF2_%2B_TOTP_2FA_%2B_WAF-0D9488)](#🔐-enterprise-security--architecture)
   [![License](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 </div>
@@ -13,6 +14,8 @@
 ---
 
 ## 🤖 Featured MCP Workflow: Tencent WorkBuddy + Hy4 Preview
+
+> **🏆 Official Recognition:** StockPredictionPro is one of the **first 5 developer projects officially featured on [Tencent Cloud's WorkBuddy Builder Showcase](https://www.tencentcloud.com/act/pro/workbuddy-builder-showcase?lang=en#wb-github)** with an interactive MU FIFO cost-basis demo.
 
 **StockPredictionPro** integrates directly with **Tencent WorkBuddy** (tested live using the **Hy4 preview** model) via a local `stdio` JSON-RPC 2.0 **Model Context Protocol (MCP) Server** ([`mcp_server.py`](mcp_server.py), configured via `~/.workbuddy-ai/mcp.json`).
 
@@ -25,7 +28,7 @@ In our verified live workflow (**Hy4 preview** orchestrating the local MCP tools
 | `check_earnings_catalyst` | **Hy4 preview** via `stdio` MCP | Caught `MRVL`'s upcoming earnings (`12 days away`) and historical `±13.3%` post-earnings gap risk, deferring entry until after the print. |
 | `inspect_fifo_lots` | **Hy4 preview** via `stdio` MCP | Audited existing `MU` FIFO tax lots (`Midas` USD vs. TRY cost basis) to prevent unnecessary concentration and premature selling/tax events. |
 
-*(See the [MCP Server Integration](#🔌-mcp-server-integration-workbuddy--mcp-clients) section below for full `mcp.json` setup.)*
+*(See the [MCP Server Integration](#🔌-mcp-server-integration-workbuddy-cline-cursor--claude-desktop) section below for full `mcp.json` setup.)*
 
 📖 **Full Developer Walkthrough:** [Weighing Conflicting MCP Tool Outputs in WorkBuddy (`MU` Example)](docs/workbuddy_mu_walkthrough.md)
 

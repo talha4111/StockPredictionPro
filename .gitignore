@@ -5,6 +5,11 @@ ayar.json
 QuantBot/ayar.json
 web/data/telegram_secret.json
 web/data/ai_provider_config.json
+web/data/users.json
+web/data/portfolio_transactions.json
+web/data/ai_chat_sessions.json
+web/data/ai_analyst_memory.json
+test_*_journal*.jsonl
 QuantBot/.env
 QuantBot/aktif_detay.json
 QuantBot/aktif_islemler.json
