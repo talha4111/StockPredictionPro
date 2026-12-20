@@ -932,6 +932,7 @@ FAKTOR_TANIMLARI = {
         ('roa', True, True),
         ('profit_margin', True, True),
         ('gross_margin', True, True),
+        ('gross_profitability', True, True),
         ('revenue_growth', True, True),
         ('earnings_growth', True, True),
         ('debt_to_equity', False, True),
@@ -939,11 +940,13 @@ FAKTOR_TANIMLARI = {
     'deger': (
         ('earnings_yield', True, True),
         ('fcf_yield', True, True),
+        ('ebitda_ev_yield', True, True),
         ('dividend_yield', True, True),
     ),
     'momentum': (
         ('momentum_12_1', True, False),
         ('momentum_6_1', True, False),
+        ('residual_momentum_12_1', True, False),
         ('distance_52w_high', True, False),
     ),
     'risk': (
@@ -1020,7 +1023,113 @@ def faktor_agirliklarini_normalize_et(agirliklar=None):
     }
 
 
-def hisse_faktorlerini_hesapla(sembol, sektor, vix_degeri, spy_getiri, sektor_momentum):
+_BENCH_CLOSE_CACHE = {}
+_SEC_CLIENT_CACHE = {'client': None, 'tried': False}
+
+
+def _to_naive_daily_close(series):
+    if series is None or len(series) == 0:
+        return pd.Series(dtype=float)
+    s = pd.to_numeric(series, errors='coerce').dropna()
+    idx = pd.to_datetime(s.index)
+    if getattr(idx, 'tz', None) is not None:
+        idx = idx.tz_localize(None)
+    s.index = idx.normalize()
+    return s[~s.index.duplicated(keep='last')].sort_index()
+
+
+def _get_benchmark_close_cached(symbol):
+    sym = str(symbol or '').strip().upper()
+    if not sym:
+        return pd.Series(dtype=float)
+    cached = _BENCH_CLOSE_CACHE.get(sym)
+    if cached is not None and (time.time() - cached[0]) < 1800:
+        return cached[1]
+    try:
+        df_b = yf.Ticker(sym).history(period='2y', interval='1d')
+        df_b = tamamlanmis_gunluk_veri(df_b)
+        if df_b is not None and not df_b.empty and 'Close' in df_b.columns:
+            s = _to_naive_daily_close(df_b['Close'])
+            _BENCH_CLOSE_CACHE[sym] = (time.time(), s)
+            return s
+    except Exception:
+        pass
+    return pd.Series(dtype=float)
+
+
+def _hesapla_residual_momentum(close, spy_close=None, sector_close=None):
+    """Blitz-Huij-Martens idiyosinkratik (residual) 12-1 ay momentum bilgi orani."""
+    try:
+        sc = _to_naive_daily_close(close)
+        if len(sc) < 140:
+            return None
+        window_sc = sc.iloc[-min(252, len(sc)):-21]
+        r_stock = window_sc.pct_change().dropna()
+        if len(r_stock) < 100:
+            return None
+
+        cols = {'stock': r_stock}
+        if spy_close is not None and len(spy_close) > 50:
+            r_spy = _to_naive_daily_close(spy_close).pct_change().dropna()
+            cols['spy'] = r_spy
+        if sector_close is not None and len(sector_close) > 50:
+            r_sec = _to_naive_daily_close(sector_close).pct_change().dropna()
+            cols['sec'] = r_sec
+
+        if 'spy' not in cols:
+            return None
+
+        aligned = pd.concat(cols, axis=1).dropna()
+        if len(aligned) < 100:
+            if 'sec' in cols:
+                aligned = pd.concat({'stock': cols['stock'], 'spy': cols['spy']}, axis=1).dropna()
+            if len(aligned) < 100:
+                return None
+
+        y = aligned['stock'].values.astype(float)
+        factor_cols = ['spy'] + (['sec'] if 'sec' in aligned.columns else [])
+        X_factors = aligned[factor_cols].values.astype(float)
+        X = np.column_stack([np.ones(len(y)), X_factors])
+        coef, _, _, _ = np.linalg.lstsq(X, y, rcond=None)
+        betas = coef[1:]
+        resid_total = y - (X_factors @ betas)
+        resid_std = float(np.std(resid_total, ddof=1))
+        if not np.isfinite(resid_std) or resid_std <= 1e-8:
+            return None
+        score = float(np.sum(resid_total) / (resid_std * np.sqrt(len(resid_total))))
+        if not np.isfinite(score):
+            return None
+        return float(np.clip(score, -10.0, 10.0))
+    except Exception:
+        return None
+
+
+def _sec_edgar_temel_yedek(sembol, as_of_date, fiyat):
+    """Yahoo ticker.info eksik kaldiginda ABD hisseleri icin resmi SEC CompanyFacts yedegi."""
+    sym = str(sembol or '').strip().upper()
+    if not sym or '.' in sym or os.getenv('STOCK_SEC_FALLBACK', '1') != '1':
+        return {}
+    try:
+        import sec_point_in_time as sec
+        if not _SEC_CLIENT_CACHE['tried']:
+            _SEC_CLIENT_CACHE['tried'] = True
+            ua = os.getenv('SEC_USER_AGENT') or 'StockPredictionPro talha4111@users.noreply.github.com'
+            _SEC_CLIENT_CACHE['client'] = sec.SECCompanyFactsClient(ua)
+        client = _SEC_CLIENT_CACHE['client']
+        if client is None:
+            return {}
+        cik = client.cik_for_ticker(sym)
+        if not cik:
+            return {}
+        payload = client.company_facts(cik)
+        idx_facts = sec.IndexedCompanyFacts(payload)
+        snap = sec.build_factor_snapshot(idx_facts, as_of_date, fiyat, filing_lag_days=1)
+        return snap if isinstance(snap, dict) else {}
+    except Exception:
+        return {}
+
+
+def hisse_faktorlerini_hesapla(sembol, sektor, vix_degeri, spy_getiri, sektor_momentum, bench_closes=None):
     """Collect point-in-time-like raw features without assigning an absolute score."""
     try:
         ticker = yf.Ticker(sembol)
@@ -1073,6 +1182,12 @@ def hisse_faktorlerini_hesapla(sembol, sektor, vix_degeri, spy_getiri, sektor_mo
         high_52w = float(close.iloc[-252:].max())
         distance_52w_high = float(fiyat / high_52w - 1.0) if high_52w > 0 else None
 
+        bench_map = bench_closes if isinstance(bench_closes, dict) else {}
+        spy_series = bench_map.get('SPY') if 'SPY' in bench_map else _get_benchmark_close_cached('SPY')
+        sec_etf = SEKTOR_ETFLERI.get(sektor)
+        sec_series = bench_map.get(sec_etf) if (sec_etf and sec_etf in bench_map) else None
+        residual_momentum_12_1 = _hesapla_residual_momentum(close, spy_series, sec_series)
+
         returns = close.pct_change().dropna()
         recent_returns = returns.iloc[-63:]
         downside_returns = recent_returns[recent_returns < 0]
@@ -1111,12 +1226,57 @@ def hisse_faktorlerini_hesapla(sembol, sektor, vix_degeri, spy_getiri, sektor_mo
         earnings_growth = _sonlu_float(info.get('earningsGrowth'), -1, 10)
         debt_to_equity = _sonlu_float(info.get('debtToEquity'), 0, 1000)
 
+        # Novy-Marx Brut Karlilik (Gross Profit / Total Assets)
+        gross_profits = _sonlu_float(info.get('grossProfits'))
+        total_assets = _sonlu_float(info.get('totalAssets'), 1)
+        gross_profitability = (
+            _sonlu_float(gross_profits / total_assets, -1, 3)
+            if (gross_profits is not None and total_assets)
+            else None
+        )
+        if gross_profitability is None and roa is not None and profit_margin and gross_margin and abs(profit_margin) > 0.01:
+            gross_profitability = _sonlu_float((roa / profit_margin) * gross_margin, -1, 3)
+
+        # EV / EBITDA ters verimi (EBITDA / Enterprise Value)
+        ebitda_val = _sonlu_float(info.get('ebitda'))
+        ev_val = _sonlu_float(info.get('enterpriseValue'), 1)
+        ev_ebitda_raw = _sonlu_float(info.get('enterpriseToEbitda'), 0.1, 500)
+        if ebitda_val is not None and ev_val:
+            ebitda_ev_yield = _sonlu_float(ebitda_val / ev_val, -0.5, 1.0)
+        elif ev_ebitda_raw is not None:
+            ebitda_ev_yield = _sonlu_float(1.0 / ev_ebitda_raw, -0.5, 1.0)
+        else:
+            ebitda_ev_yield = None
+
+        # Yahoo eksik/crumb hatasi verdiginde ABD hisseleri icin resmi SEC EDGAR yedegi
+        temel_metrikler = (
+            roe, roa, profit_margin, gross_margin, revenue_growth,
+            earnings_growth, debt_to_equity, earnings_yield, fcf_yield,
+        )
+        if sum(value is not None for value in temel_metrikler) < 5:
+            sec_snap = _sec_edgar_temel_yedek(sembol, veri_tarihi, fiyat)
+            if sec_snap:
+                roe = roe if roe is not None else _sonlu_float(sec_snap.get('roe'), -1, 3)
+                roa = roa if roa is not None else _sonlu_float(sec_snap.get('roa'), -1, 1)
+                profit_margin = profit_margin if profit_margin is not None else _sonlu_float(sec_snap.get('profit_margin'), -2, 1)
+                gross_margin = gross_margin if gross_margin is not None else _sonlu_float(sec_snap.get('gross_margin'), -1, 1)
+                gross_profitability = gross_profitability if gross_profitability is not None else _sonlu_float(sec_snap.get('gross_profitability'), -1, 3)
+                revenue_growth = revenue_growth if revenue_growth is not None else _sonlu_float(sec_snap.get('revenue_growth'), -1, 5)
+                earnings_growth = earnings_growth if earnings_growth is not None else _sonlu_float(sec_snap.get('earnings_growth'), -1, 10)
+                debt_to_equity = debt_to_equity if debt_to_equity is not None else _sonlu_float(sec_snap.get('debt_to_equity'), 0, 1000)
+                earnings_yield = earnings_yield if earnings_yield is not None else _sonlu_float(sec_snap.get('earnings_yield'), -1, 1)
+                fcf_yield = fcf_yield if fcf_yield is not None else _sonlu_float(sec_snap.get('fcf_yield'), -1, 1)
+                dividend_yield = dividend_yield if dividend_yield is not None else _sonlu_float(sec_snap.get('dividend_yield'), 0, 1)
+                if pe_orani is None and earnings_yield and earnings_yield > 0:
+                    pe_orani = _sonlu_float(1.0 / earnings_yield, 0.01, 500)
+
         temel_metrikler = (
             roe, roa, profit_margin, gross_margin, revenue_growth,
             earnings_growth, debt_to_equity, earnings_yield, fcf_yield,
         )
         if sum(value is not None for value in temel_metrikler) < 3:
             temel_veri_durumu = 'MISSING'
+        ev_ebitda = (1.0 / ebitda_ev_yield) if (ebitda_ev_yield and ebitda_ev_yield > 0) else ev_ebitda_raw
 
         macd_df = ta.macd(close)
         macd_val = _sonlu_float(macd_df['MACD'].iloc[-1])
@@ -1177,14 +1337,18 @@ def hisse_faktorlerini_hesapla(sembol, sektor, vix_degeri, spy_getiri, sektor_mo
             'roa': roa,
             'profit_margin': profit_margin,
             'gross_margin': gross_margin,
+            'gross_profitability': gross_profitability,
             'revenue_growth': revenue_growth,
             'earnings_growth': earnings_growth,
             'debt_to_equity': debt_to_equity,
             'earnings_yield': earnings_yield,
             'fcf_yield': fcf_yield,
+            'ebitda_ev_yield': ebitda_ev_yield,
+            'ev_ebitda': round(ev_ebitda, 2) if ev_ebitda is not None else None,
             'dividend_yield': dividend_yield,
             'momentum_12_1': momentum_12_1,
             'momentum_6_1': momentum_6_1,
+            'residual_momentum_12_1': round(residual_momentum_12_1, 3) if residual_momentum_12_1 is not None else None,
             'distance_52w_high': distance_52w_high,
             'realized_vol_63d': realized_vol,
             'downside_vol_63d': downside_vol,
@@ -1910,6 +2074,9 @@ def tam_tarama_baslat():
 
     print("    🏭 Sektör rotasyonu hesaplanıyor...")
     sektor_perf = sektor_rotasyonu_radar()
+    bench_closes = {'SPY': _get_benchmark_close_cached('SPY')}
+    for _sek, _etf in SEKTOR_ETFLERI.items():
+        bench_closes[_etf] = _get_benchmark_close_cached(_etf)
     for sek, perf in list(sektor_perf.items())[:3]:
         ikon = "↑" if perf > 0 else "↓"
         print(f"      {ikon} {sek}: {perf:+.1f}%")
@@ -1932,7 +2099,7 @@ def tam_tarama_baslat():
             print(f"    [{islenen}/{toplam}] Taranıyor... ({sembol})")
 
         sonuc = hisse_faktorlerini_hesapla(
-            sembol, sektor, vix_degeri, spy_getiri, sektor_perf
+            sembol, sektor, vix_degeri, spy_getiri, sektor_perf, bench_closes=bench_closes
         )
 
         if sonuc is None:

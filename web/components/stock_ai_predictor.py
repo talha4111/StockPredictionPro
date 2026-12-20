@@ -508,6 +508,9 @@ def predict_stock_triple_barrier(
         eff_n = 0.0
         brier_score: float | None = None
         baseline_brier: float | None = None
+        brier_skill_score: float | None = None
+        local_model_trusted = False
+        base_rate = p_universal_adj
         calibration_method = "prior_only"
 
         if valid_mask.sum() >= 30:
@@ -579,6 +582,9 @@ def predict_stock_triple_barrier(
                         brier_score = float(np.average((oof_p - oof_y) ** 2, weights=oof_w))
                         oof_base = float(np.average(oof_y, weights=oof_w))
                         baseline_brier = float(np.average((oof_base - oof_y) ** 2, weights=oof_w))
+                        if baseline_brier > 1e-6:
+                            brier_skill_score = 1.0 - (brier_score / baseline_brier)
+                            local_model_trusted = bool(brier_skill_score > 0.0)
 
                         n_pos = int(np.sum(oof_y == 1))
                         n_neg = int(np.sum(oof_y == 0))
@@ -602,12 +608,20 @@ def predict_stock_triple_barrier(
                 p_local_cal = 0.75 * analog_win_rate + 0.25 * base_rate
                 calibration_method = "analog_fallback"
 
-        # 4. Evren-duyarlı hibrit harman (sıfır yapay asym_ratio şişmesi!)
+        # 4. Evren-duyarlı + Brier-frenli hibrit harman (sıfır yapay asym_ratio şişmesi!)
         if eff_n >= 10.0:
-            if is_bist:
-                raw_prob = 0.15 * p_universal_adj + 0.55 * p_local_cal + 0.30 * analog_win_rate
+            if brier_skill_score is not None and brier_skill_score <= 0.0:
+                # Güven freni: Yerel ağaç modeli OOF'ta baz oranı yenemediyse baz orana büz ve ağırlığını düşür
+                p_local_eff = 0.25 * p_local_cal + 0.75 * base_rate
+                if is_bist:
+                    raw_prob = 0.20 * p_universal_adj + 0.30 * p_local_eff + 0.50 * analog_win_rate
+                else:
+                    raw_prob = 0.50 * p_universal_adj + 0.15 * p_local_eff + 0.35 * analog_win_rate
             else:
-                raw_prob = 0.35 * p_universal_adj + 0.40 * p_local_cal + 0.25 * analog_win_rate
+                if is_bist:
+                    raw_prob = 0.15 * p_universal_adj + 0.55 * p_local_cal + 0.30 * analog_win_rate
+                else:
+                    raw_prob = 0.35 * p_universal_adj + 0.40 * p_local_cal + 0.25 * analog_win_rate
         else:
             raw_prob = 0.65 * p_universal_adj + 0.35 * analog_win_rate
 
@@ -708,6 +722,8 @@ def predict_stock_triple_barrier(
             "p_local_raw_pct": round(p_local_raw * 100.0, 1),
             "brier_score": round(brier_score, 4) if brier_score is not None else None,
             "baseline_brier": round(baseline_brier, 4) if baseline_brier is not None else None,
+            "brier_skill_score": round(brier_skill_score, 4) if brier_skill_score is not None else None,
+            "local_model_trusted": bool(local_model_trusted),
             "calibration_method": calibration_method,
             "effective_sample_size": round(eff_n, 1),
             "market_benchmark": mkt_bench,
@@ -738,6 +754,8 @@ def predict_stock_triple_barrier(
             "stop_prob_pct": 50,
             "brier_score": None,
             "baseline_brier": None,
+            "brier_skill_score": None,
+            "local_model_trusted": False,
             "calibration_method": "unavailable",
             "effective_sample_size": 0.0,
             "market_benchmark": mkt_bench,

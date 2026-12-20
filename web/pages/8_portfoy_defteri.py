@@ -25,6 +25,7 @@ from web.components.portfolio_tracker import (
     load_transactions,
 )
 from web.components.stress_test import calculate_portfolio_metrics, run_stress_scenarios
+from web.components.tax_engine import summarize_annual_tax
 from web.components.ui import (
     ACCENT,
     AMBER,
@@ -208,10 +209,10 @@ with tab_stres:
 
             st.markdown(
                 stat_grid([
-                    ("⚖️ Portföy Betası (S&P 500)", f"{p_beta:.2f}x", beta_renk, beta_col),
-                    ("📉 Günlük VaR (%95 Güven)", f"-${stress_metrics['var_95_usd']:,.0f}", f"{stress_metrics['var_95_pct']:.1f}% (Normal Kötü Gün)", AMBER),
-                    ("⚠️ Kuyruk Riski (ES %95)", f"-${stress_metrics['cvar_95_usd']:,.0f}", f"{stress_metrics['cvar_95_pct']:.1f}% (Sert Satış Günü)", RED),
-                    ("🏔️ 1 Yıllık Maks. Düşüş", f"%{stress_metrics['max_dd_pct']:.1f}", "Zirveden En Derin Çekilme", RED),
+                    ("⚖️ Portföy Betası (SPY / SMH)", f"{p_beta:.2f}x", f"SMH: {stress_metrics.get('portfolio_semi_beta', p_beta):.2f}x · Kuyruk: {stress_metrics.get('tail_beta', p_beta):.2f}x", beta_col),
+                    ("📉 Dinamik VaR (%95 EWMA)", f"-${stress_metrics['var_95_usd']:,.0f}", f"{stress_metrics['var_95_pct']:.1f}% (Statik: {stress_metrics.get('static_var_95_pct', stress_metrics['var_95_pct']):.1f}%)", AMBER),
+                    ("⚠️ Kuyruk Riski (EWMA ES %95)", f"-${stress_metrics['cvar_95_usd']:,.0f}", f"{stress_metrics['cvar_95_pct']:.1f}% (Vol rejimi: {stress_metrics.get('vol_regime_ratio', 1.0):.2f}x)", RED),
+                    ("🏔️ 1 Yıllık Maks. Düşüş", f"%{stress_metrics['max_dd_pct']:.1f}", f"EWMA Yıllık Vol: %{stress_metrics.get('ewma_ann_vol_pct', 0):.1f}", RED),
                 ]),
                 unsafe_allow_html=True,
             )
@@ -248,9 +249,15 @@ with tab_stres:
                 st.caption("Çok sert dalgalanan (yüksek beta) hisselere portföyde daha küçük pay ayırarak ani düşüşlerde kasanızı koruyun:")
                 st.dataframe(pd.DataFrame(stress_metrics["sizing_table"]), use_container_width=True, hide_index=True)
 
-            section("⚡ Piyasa ve Sektör Şok Stres Testleri")
-            st.caption("Piyasa -%5, Teknoloji/Çip sektörü -%10 veya -%20 düştüğünde mevcut portföyünüzün tahmini dolar ve TL kaybı:")
-            sc_results = run_stress_scenarios(p_val, p_beta, usdtry)
+            section("⚡ Çoklu-Faktör Piyasa, Çip (SMH) & Kur Şoku Stres Testleri")
+            st.caption("Ampirik SMH betası, stres günü kuyruk betası ve USD/TRY +%15 şoku altında tahmini dolar ve TL etkisi:")
+            sc_results = run_stress_scenarios(
+                p_val,
+                p_beta,
+                usdtry,
+                portfolio_semi_beta=stress_metrics.get("portfolio_semi_beta"),
+                tail_beta=stress_metrics.get("tail_beta"),
+            )
             st.dataframe(pd.DataFrame(sc_results), use_container_width=True, hide_index=True)
 
 # ─── TAB 3: YENİ İŞLEM EKLE ───
@@ -338,37 +345,57 @@ with tab3:
             })
         st.dataframe(pd.DataFrame(closed_rows), use_container_width=True, hide_index=True)
 
-# ─── TAB 5: VERGİ TASLAĞI ───
+# ─── TAB 5: VERGİ TASLAĞI (GERÇEK TÜİK Yİ-ÜFE ENDEKSLEMESİ) ───
 with tab4:
-    section("📜 Yurt Dışı Hisse Gelir Vergisi Taslağı (Türkiye)")
+    section("📜 Yurt Dışı Hisse Gelir Vergisi Taslağı (Türkiye — Yİ-ÜFE Endekslemeli)")
     st.info(
         """
-        ℹ️ **Vergi Mevzuatı Hatırlatması:** Türkiye'de yurt dışı borsalarda elde edilen hisse alım-satım kazançları 'Değer Artış Kazancı' olarak beyan edilir. 
-        Kazanç, satış tarihindeki TCMB alış kuru ile alış tarihindeki TCMB alış kuru arasındaki TL farkı üzerinden hesaplanır. 
-        Eğer iki tarih arasındaki Yİ-ÜFE artışı %10'u aşmışsa maliyet endekslemesi yapılabilir.
+        ℹ️ **Vergi Mevzuatı (GVK Mükerrer Md. 80 & 81):** Alış tarihinden **bir önceki ay** ile satış tarihinden **bir önceki ay**
+        arasındaki resmi **TÜİK Yİ-ÜFE artışı %10 ve üzerindeyse** TL alış maliyeti enflasyon oranında artırılır.
+        Aşağıdaki motor her kapanan FIFO lotu için bu eşiği otomatik denetler, alış/satış komisyonlarını düşer ve
+        GVK Md. 103 artan oranlı tarifesine göre yaklaşık vergi yükünü hesaplar.
         """
     )
 
     if not closed_trades:
         st.warning("Vergi hesabı için tamamlanmış (satılmış) bir işlem kaydı bulunmuyor.")
     else:
-        yil_gruplari = {}
-        for ct in closed_trades:
-            yil = ct["satis_tarihi"][:4]
-            yil_gruplari.setdefault(yil, []).append(ct)
-
-        for yil, trades in yil_gruplari.items():
-            st.markdown(f"#### 📅 {yil} Takvim Yılı Kazanç Özeti")
-            y_kar_tl = sum(t["kar_tl"] for t in trades)
-            y_kar_usd = sum(t["kar_usd"] for t in trades)
-
-            vc1, vc2 = st.columns(2)
+        annual_tax = summarize_annual_tax(closed_trades)
+        for yil, s in annual_tax.items():
+            st.markdown(f"#### 📅 {yil} Takvim Yılı Kazanç & Yİ-ÜFE Endeksleme Özeti")
+            vc1, vc2, vc3, vc4 = st.columns(4)
             with vc1:
-                st.metric(f"{yil} Toplam TL Kazanç Matrahı", f"{y_kar_tl:+,.0f} ₺")
+                st.metric("Ham TL Kazanç (Endekssiz)", f"{s['ham_kar_tl']:+,.0f} ₺", f"${s['kar_usd']:+,.2f}")
             with vc2:
-                st.metric(f"{yil} Toplam Dolar Kazanç", f"${y_kar_usd:+,.2f}")
+                st.metric("Yİ-ÜFE Endeksli Yasal Matrah", f"{s['endeksli_matrah_tl']:+,.0f} ₺", f"{s['endeksli_islem_sayisi']}/{s['toplam_islem_sayisi']} lot endekslendi")
+            with vc3:
+                st.metric("Enflasyon Matrah İndirimi", f"{s['enflasyon_indirimi_tl']:,.0f} ₺", f"Komisyon: {s['toplam_komisyon_tl']:,.0f} ₺")
+            with vc4:
+                st.metric(
+                    f"Tahmini Vergi ({yil})",
+                    f"{s['tahmini_vergi_tl']:,.0f} ₺",
+                    f"Tasarruf: {s['vergi_tasarrufu_tl']:,.0f} ₺ (Efektif %{s['efektif_vergi_orani_pct']:.1f})",
+                )
 
-            st.caption("⚠️ *Not: Bu hesaplama genel bilgilendirme amaçlı bir ön taslaktır. Kesin vergi beyanınız için mali müşavirinize danışınız.*")
+            if s.get("has_estimated_index"):
+                st.warning("⚠️ Henüz TÜİK tarafından açıklanmamış ay olduğu için en son açıklanan Yİ-ÜFE değeri kullanıldı.")
+
+            detail_rows = [
+                {
+                    "Hisse": r["sembol"],
+                    "Alış": r["alis_tarihi"],
+                    "Satış": r["satis_tarihi"],
+                    "Yİ-ÜFE Dönemi": f"{r['alis_onceki_ay']} → {r['satis_onceki_ay']}",
+                    "Yİ-ÜFE %": f"%{r['ufe_artis_pct']:+.2f}",
+                    "Endeksleme": "✅ Uygulandı (≥%10)" if r["endeksleme_uygulandi"] else "— (<%10)",
+                    "Ham Kâr (₺)": f"{r['ham_kar_tl']:+,.0f} ₺",
+                    "Endeksli Matrah (₺)": f"{r['endeksli_matrah_tl']:+,.0f} ₺",
+                    "İndirim (₺)": f"{r['enflasyon_matrah_indirimi_tl']:,.0f} ₺",
+                }
+                for r in s["rows"]
+            ]
+            st.dataframe(pd.DataFrame(detail_rows), use_container_width=True, hide_index=True)
+            st.caption("⚠️ *Not: Bu hesaplama bilgilendirme amaçlıdır. 2026 dilimleri yaklaşık yeniden değerleme tarifesidir; kesin beyan öncesi TCMB alış kurları ve güncel TÜİK Yİ-ÜFE verileriyle mali müşavirinize danışınız.*")
 
 # ─── TAB 6: BULUT SENKRONİZASYONU (GOOGLE SHEETS) ───
 with tab5:

@@ -228,8 +228,12 @@ def calculate_fifo_portfolio(transactions=None):
                 sell_val_usd = (matched_qty * price) - sell_fee_share
                 profit_usd = sell_val_usd - buy_cost_usd
 
-                buy_cost_tl = matched_qty * (first_lot["fiyat_usd"] * first_lot["usdtry_kuru"]) + (buy_fee_share * first_lot["usdtry_kuru"])
-                sell_val_tl = matched_qty * (price * fx) - (sell_fee_share * fx)
+                brut_alis_tl = matched_qty * (first_lot["fiyat_usd"] * first_lot["usdtry_kuru"])
+                alis_komisyon_tl = buy_fee_share * first_lot["usdtry_kuru"]
+                brut_satis_tl = matched_qty * (price * fx)
+                satis_komisyon_tl = sell_fee_share * fx
+                buy_cost_tl = brut_alis_tl + alis_komisyon_tl
+                sell_val_tl = brut_satis_tl - satis_komisyon_tl
                 profit_tl = sell_val_tl - buy_cost_tl
 
                 try:
@@ -248,6 +252,10 @@ def calculate_fifo_portfolio(transactions=None):
                     "satis_fiyati_usd": price,
                     "alis_kuru": first_lot["usdtry_kuru"],
                     "satis_kuru": fx,
+                    "brut_alis_tl": brut_alis_tl,
+                    "brut_satis_tl": brut_satis_tl,
+                    "alis_komisyon_tl": alis_komisyon_tl,
+                    "satis_komisyon_tl": satis_komisyon_tl,
                     "kar_usd": profit_usd,
                     "kar_tl": profit_tl,
                     "tutma_gunu": holding_days,

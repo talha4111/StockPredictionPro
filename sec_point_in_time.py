@@ -577,6 +577,7 @@ def build_factor_snapshot(
         "roa": _safe_ratio(net_income_value, assets.value if assets else None),
         "profit_margin": _safe_ratio(net_income_value, revenue_value),
         "gross_margin": _safe_ratio(gross_profit_value, revenue_value),
+        "gross_profitability": _safe_ratio(gross_profit_value, assets.value if assets else None),
         "revenue_growth": _growth(
             revenue_value,
             prior_revenue.value if prior_revenue else None,

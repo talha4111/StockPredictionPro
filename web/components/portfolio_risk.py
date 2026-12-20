@@ -10,6 +10,7 @@ import yfinance as yf
 
 
 SECTOR_MAP: dict[str, str] = {
+    # Yarı İletken & AI Veri Merkezi Donanım / Soğutma
     "MU": "Yarı İletken / AI Donanım",
     "MRVL": "Yarı İletken / AI Donanım",
     "COHR": "Yarı İletken / AI Donanım",
@@ -22,21 +23,95 @@ SECTOR_MAP: dict[str, str] = {
     "ARM": "Yarı İletken / AI Donanım",
     "INTC": "Yarı İletken / AI Donanım",
     "QCOM": "Yarı İletken / AI Donanım",
+    "AMAT": "Yarı İletken / AI Donanım",
+    "LRCX": "Yarı İletken / AI Donanım",
+    "KLAC": "Yarı İletken / AI Donanım",
+    "SNPS": "Yarı İletken / AI Donanım",
+    "ASML": "Yarı İletken / AI Donanım",
+    "TXN": "Yarı İletken / AI Donanım",
+    "ANET": "Yarı İletken / AI Donanım",
+    "DELL": "Yarı İletken / AI Donanım",
+    "VRT": "Yarı İletken / AI Donanım",  # AI veri merkezi güç/soğutma — NVDA/MU ile yüksek korelasyon!
+    # Büyük Teknoloji & Yazılım
+    "PLTR": "Büyük Teknoloji & Yazılım",
+    "CRWD": "Büyük Teknoloji & Yazılım",
+    "PANW": "Büyük Teknoloji & Yazılım",
+    "MSFT": "Büyük Teknoloji & Yazılım",
+    "AAPL": "Büyük Teknoloji & Yazılım",
+    "GOOGL": "Büyük Teknoloji & Yazılım",
+    "META": "Büyük Teknoloji & Yazılım",
+    "AMZN": "Büyük Teknoloji & Yazılım",
+    "ORCL": "Büyük Teknoloji & Yazılım",
+    # Uzay & Savunma
     "RKLB": "Uzay",
+    # Enerji / Veri Merkezi Elektrik Altyapısı
     "BE": "Enerji / Altyapı",
     "VST": "Enerji / Altyapı",
     "CEG": "Enerji / Altyapı",
     "GEV": "Enerji / Altyapı",
-    "VRT": "Enerji / Altyapı",
     "EOG": "Petrol",
+    # BIST Alt Sektörleri
+    "THYAO.IS": "BIST Ulaştırma",
+    "PGSUS.IS": "BIST Ulaştırma",
+    "ASELS.IS": "BIST Savunma",
+    "TUPRS.IS": "BIST Enerji",
+    "GARAN.IS": "BIST Bankacılık",
+    "AKBNK.IS": "BIST Bankacılık",
+    "YKBNK.IS": "BIST Bankacılık",
+    "ISCTR.IS": "BIST Bankacılık",
+    "KCHOL.IS": "BIST Holding",
+    "SAHOL.IS": "BIST Holding",
+    "BIMAS.IS": "BIST Perakende",
+    "EREGL.IS": "BIST Sanayi",
 }
 
+_GICS_TR_MAP: dict[str, str] = {
+    "Technology": "Teknoloji",
+    "Communication": "İletişim / Medya",
+    "Communication Services": "İletişim / Medya",
+    "Consumer Disc.": "Tüketici İhtiyari",
+    "Consumer Cyclical": "Tüketici İhtiyari",
+    "Consumer Stap.": "Tüketici Temel",
+    "Consumer Defensive": "Tüketici Temel",
+    "Healthcare": "Sağlık",
+    "Financials": "Finans",
+    "Financial Services": "Finans",
+    "Energy": "Enerji / Altyapı",
+    "Industrials": "Endüstriyel",
+    "Materials": "Malzeme",
+    "Basic Materials": "Malzeme",
+    "Real Estate": "Gayrimenkul",
+    "Utilities": "Kamu Hizmetleri",
+}
 
-def get_symbol_sector(symbol: str) -> str:
+_REMOTE_SECTOR_CACHE: dict[str, str] = {}
+
+
+def get_symbol_sector(symbol: str, allow_remote: bool = False) -> str:
     sym = (symbol or "").strip().upper()
+    if sym in SECTOR_MAP:
+        return SECTOR_MAP[sym]
+    try:
+        from stock_value_engine import KURUMSAL_HAVUZ
+        eng_sec = KURUMSAL_HAVUZ.get(sym)
+        if eng_sec:
+            return _GICS_TR_MAP.get(eng_sec, eng_sec)
+    except Exception:
+        pass
     if sym.endswith(".IS"):
-        return "BIST"
-    return SECTOR_MAP.get(sym, "Diğer")
+        return "BIST (Diğer)"
+    if allow_remote and sym:
+        if sym in _REMOTE_SECTOR_CACHE:
+            return _REMOTE_SECTOR_CACHE[sym]
+        try:
+            raw_sec = (yf.Ticker(sym).info or {}).get("sector")
+            if raw_sec:
+                mapped = _GICS_TR_MAP.get(str(raw_sec), str(raw_sec))
+                _REMOTE_SECTOR_CACHE[sym] = mapped
+                return mapped
+        except Exception:
+            pass
+    return "Diğer"
 
 
 def evaluate_buy_permission(
