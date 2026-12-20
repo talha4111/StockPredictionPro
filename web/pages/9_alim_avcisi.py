@@ -305,7 +305,7 @@ with tab_buy:
         card_stats = [
             ("🟢 1. Parça Alım Yeri", f"${res['zone1_low']:.2f} – ${res['zone1_high']:.2f}", "İlk ucuzluk bölgesi", GREEN),
             ("🛡️ 2. Parça (Çok Düşerse)", f"${res['zone2_low']:.2f} – ${res['zone2_high']:.2f}", "Yedek kurşun yeri", ACCENT),
-            ("⛔ Kaçış / İptal Sınırı", f"${res['stop_level']:.2f} altı", "Kırılırsa alım yapma", RED),
+            ("⛔ Kademe Stop / İptal", f"${res.get('active_stop', res['stop_level']):.2f} / ${res['stop_level']:.2f}", f"Kademe {res.get('active_tier', 1)} stop & ana taban", RED),
             ("🎯 Kâr Alma Hedefi", f"${res['target1']:.2f} – ${res['target2']:.2f}", f"+%{res['upside_pct']} kazanç potansiyeli", BLUE),
         ]
 

@@ -956,6 +956,7 @@ FAKTOR_TANIMLARI = {
         ('earnings_yield', True, True),
         ('fcf_yield', True, True),
         ('ebitda_ev_yield', True, True),
+        ('shareholder_yield', True, True),
         ('dividend_yield', True, True),
     ),
     'momentum': (
@@ -1094,10 +1095,10 @@ def _hesapla_residual_momentum(close, spy_close=None, sector_close=None):
         if 'spy' not in cols:
             return None
 
-        aligned = pd.concat(cols, axis=1).dropna()
+        aligned = pd.concat(cols, axis=1, sort=True).dropna()
         if len(aligned) < 100:
             if 'sec' in cols:
-                aligned = pd.concat({'stock': cols['stock'], 'spy': cols['spy']}, axis=1).dropna()
+                aligned = pd.concat({'stock': cols['stock'], 'spy': cols['spy']}, axis=1, sort=True).dropna()
             if len(aligned) < 100:
                 return None
 
@@ -1115,6 +1116,50 @@ def _hesapla_residual_momentum(close, spy_close=None, sector_close=None):
         if not np.isfinite(score):
             return None
         return float(np.clip(score, -10.0, 10.0))
+    except Exception:
+        return None
+
+
+def _hesapla_net_buyback_yield(ticker, market_cap):
+    """Quarterly cashflow uzerinden son 4 ceyrek Net Hisse Geri Alim Verimi (Buyback - Sulandirma) / Market Cap."""
+    if not market_cap or market_cap <= 0 or ticker is None:
+        return None
+    try:
+        cf = getattr(ticker, 'quarterly_cashflow', None)
+        if not isinstance(cf, pd.DataFrame) or cf.empty:
+            return None
+        net_issuance = None
+        if 'Net Common Stock Issuance' in cf.index:
+            s = pd.to_numeric(cf.loc['Net Common Stock Issuance'], errors='coerce').dropna()
+            if len(s) >= 2:
+                net_issuance = float(s.iloc[:4].sum())
+        else:
+            rep = 0.0
+            iss = 0.0
+            found = False
+            for rname in ('Repurchase Of Capital Stock', 'Common Stock Payments'):
+                if rname in cf.index:
+                    s = pd.to_numeric(cf.loc[rname], errors='coerce').dropna()
+                    if len(s) >= 1:
+                        rep = float(s.iloc[:4].sum())
+                        found = True
+                        break
+            for iname in ('Common Stock Issuance', 'Issuance Of Capital Stock'):
+                if iname in cf.index:
+                    s = pd.to_numeric(cf.loc[iname], errors='coerce').dropna()
+                    if len(s) >= 1:
+                        iss = float(s.iloc[:4].sum())
+                        found = True
+                        break
+            if found:
+                net_issuance = rep + iss
+        if net_issuance is None or not np.isfinite(net_issuance):
+            return None
+        # Nakit cikisi (negatif net_issuance) = pozitif hisse geri alim getirisi
+        bb_yield = -net_issuance / float(market_cap)
+        if not np.isfinite(bb_yield):
+            return None
+        return float(np.clip(bb_yield, -0.50, 0.35))
     except Exception:
         return None
 
@@ -1292,6 +1337,14 @@ def hisse_faktorlerini_hesapla(sembol, sektor, vix_degeri, spy_getiri, sektor_mo
         if sum(value is not None for value in temel_metrikler) < 3:
             temel_veri_durumu = 'MISSING'
         ev_ebitda = (1.0 / ebitda_ev_yield) if (ebitda_ev_yield and ebitda_ev_yield > 0) else ev_ebitda_raw
+        net_buyback_yield = _hesapla_net_buyback_yield(ticker, market_cap)
+        if net_buyback_yield is None and 'sec_snap' in locals() and isinstance(sec_snap, dict):
+            net_buyback_yield = _sonlu_float(sec_snap.get('net_buyback_yield'), -0.50, 0.35)
+        shareholder_yield = (
+            _sonlu_float((dividend_yield or 0.0) + net_buyback_yield, -0.50, 0.50)
+            if net_buyback_yield is not None
+            else dividend_yield
+        )
 
         macd_df = ta.macd(close)
         macd_val = _sonlu_float(macd_df['MACD'].iloc[-1])
@@ -1360,6 +1413,8 @@ def hisse_faktorlerini_hesapla(sembol, sektor, vix_degeri, spy_getiri, sektor_mo
             'fcf_yield': fcf_yield,
             'ebitda_ev_yield': ebitda_ev_yield,
             'ev_ebitda': round(ev_ebitda, 2) if ev_ebitda is not None else None,
+            'net_buyback_yield': round(net_buyback_yield, 4) if net_buyback_yield is not None else None,
+            'shareholder_yield': round(shareholder_yield, 4) if shareholder_yield is not None else None,
             'dividend_yield': dividend_yield,
             'momentum_12_1': momentum_12_1,
             'momentum_6_1': momentum_6_1,

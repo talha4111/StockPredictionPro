@@ -549,6 +549,13 @@ def build_factor_snapshot(
         units=("shares",),
         filing_lag_days=filing_lag_days,
     )
+    prior_shares = latest_instant(
+        payload,
+        "shares",
+        prior_as_of,
+        units=("shares",),
+        filing_lag_days=filing_lag_days,
+    )
 
     market_cap = None
     if shares is not None and raw_close is not None and raw_close > 0:
@@ -571,6 +578,22 @@ def build_factor_snapshot(
         operating_cash_value - capex_value
         if operating_cash_value is not None and capex_value is not None else None
     )
+    div_yield_val = _safe_ratio(dividends_value, market_cap)
+    net_buyback_yield = None
+    if (
+        shares is not None
+        and prior_shares is not None
+        and shares.value > 0
+        and prior_shares.value > 0
+    ):
+        raw_bb = (prior_shares.value - shares.value) / prior_shares.value
+        if np.isfinite(raw_bb):
+            net_buyback_yield = float(np.clip(raw_bb, -0.50, 0.35))
+    shareholder_yield = (
+        float((div_yield_val or 0.0) + net_buyback_yield)
+        if net_buyback_yield is not None
+        else div_yield_val
+    )
 
     snapshot = {
         "roe": _safe_ratio(net_income_value, equity.value if equity else None),
@@ -592,7 +615,9 @@ def build_factor_snapshot(
         ),
         "earnings_yield": _safe_ratio(net_income_value, market_cap),
         "fcf_yield": _safe_ratio(free_cash_flow, market_cap),
-        "dividend_yield": _safe_ratio(dividends_value, market_cap),
+        "dividend_yield": div_yield_val,
+        "net_buyback_yield": net_buyback_yield,
+        "shareholder_yield": shareholder_yield,
         "sec_market_cap": market_cap,
         "sec_shares_outstanding": shares.value if shares else None,
         "sec_fundamental_as_of": as_of_date.date().isoformat(),

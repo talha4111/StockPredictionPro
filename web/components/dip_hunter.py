@@ -572,7 +572,7 @@ def analyze_stock_dip(
                 f"✅ **{which_tier} alımı için şartlar olgunlaştı!** Hisse son zirvesinden %{abs(drop_from_peak_pct):.1f} "
                 f"ucuzladı ve **\\${current_price:.2f}** seviyesinde düşüş hızı kesilip yukarı dönüş başladı. "
                 f"Yapay zeka motorumuz önümüzdeki 15 işlem gününde hedef olasılığını **%{ai_win_prob}**, Ödül/Risk oranını **{rr_ratio:.2f}R** hesaplıyor. "
-                f"Kaçış sınırımız **\\${stop_level:.2f}**, ilk kâr hedefimiz **\\${target1:.2f}** (+%{upside_pct}).{extra_txt}"
+                f"Kademe kaçış sınırımız **\\${active_stop:.2f}** (ana iptal tabanı **\\${stop_level:.2f}**), ilk kâr hedefimiz **\\${target1:.2f}** (+%{upside_pct}).{extra_txt}"
             )
         elif in_buy_zone or near_buy_zone:
             state_code = "PUSUDA_IZLE"
@@ -1068,11 +1068,12 @@ def format_plain_exit_telegram_message(res: dict) -> str:
             f"• *Kârda Olan Lot Sayısı:* {res['profitable_lots_count']} / {res['total_lots_count']} lot\n"
         )
 
-    earnings_line = (
-        f"• *Bilanço (Karne) Günü:* {res['earnings_date_str']} ({res['days_to_earnings']} gün kaldı)\n"
-        if res.get("earnings_date_str")
-        else "• *Bilanço Riski:* Yakın tarihte görünmüyor\n"
-    )
+    if res.get("earnings_date_str"):
+        earnings_line = f"• *Bilanço (Karne) Günü:* {res['earnings_date_str']} ({res['days_to_earnings']} gün kaldı)\n"
+    elif res.get("earnings_verified") is False:
+        earnings_line = "• *Bilanço Riski:* ⚠️ Takvim doğrulanamadı (manuel kontrol önerilir)\n"
+    else:
+        earnings_line = "• *Bilanço Riski:* Yakın tarihte görünmüyor\n"
 
     msg = (
         f"{header}\n\n"
@@ -1163,6 +1164,7 @@ def format_plain_telegram_message(res: dict) -> str:
         b_lines = "\n".join(f"• {r}" for r in brake.get("reasons", []))
         brake_block = f"🛑 *Portföy Freni:*\n{b_lines}\n\n"
 
+    act_sl = res.get("active_stop", res["stop_level"])
     msg = (
         f"{header}\n\n"
         f"💵 *Anlık Fiyat:* ${price:.2f} ({chg_sign}%{chg:.1f})\n"
@@ -1174,7 +1176,7 @@ def format_plain_telegram_message(res: dict) -> str:
         f"🎯 *Oyun Planımız:*\n"
         f"• *1. Parça Alım Yeri:* ${res['zone1_low']:.2f} – ${res['zone1_high']:.2f}\n"
         f"• *2. Parça (Çok Düşerse):* ${res['zone2_low']:.2f} – ${res['zone2_high']:.2f}\n"
-        f"• *İptal / Kaçış Çizgisi:* ${res['stop_level']:.2f} altı\n"
+        f"• *Kademe Stop / Ana İptal:* ${act_sl:.2f} / ${res['stop_level']:.2f} altı\n"
         f"• *Kâr Alma Hedefi:* ${res['target1']:.2f} – ${res['target2']:.2f} (+%{res['upside_pct']} potansiyel)\n\n"
         f"📋 *Güven Kontrolü ({res['passed_count']}/{total_chk}):*\n"
         f"{checks_text}\n\n"

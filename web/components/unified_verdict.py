@@ -58,16 +58,20 @@ def build_unified_verdict(
     z2_l = float(dip.get("zone2_low") or 0.0)
     z2_h = float(dip.get("zone2_high") or 0.0)
     stop_lvl = float(dip.get("stop_level") or 0.0)
+    active_stop = float(dip.get("active_stop") or stop_lvl)
     tp1 = float(dip.get("target1") or 0.0)
     new_low_recent = bool(dip.get("new_low_recent", False))
 
     held = bool(brake.get("held", False))
     brake_blocked = held and not bool(brake.get("allowed", True))
 
-    # ─── 1. ALTI ALT-MOTORUN OYLARI (TEK BAKIŞTA ÖZET ŞERİT) ───
+    # ─── 1. ALTI ALT-MOTORUN OYLARI (TEK BAKIŞTA ÖZET ŞERİT — FAIL-CLOSED) ───
     news_status = news.get("status", "TEMIZ")
     news_absorbed = bool(news.get("absorbed", False))
-    if news_status == "SOK" and not news_absorbed:
+    news_unverified = (news_status == "DOGRULANAMADI") or (news.get("news_verified") is False)
+    if news_unverified:
+        v_news = ("🗞️ Haber", "⚠️ Doğrulanamadı", AMBER)
+    elif news_status == "SOK" and not news_absorbed:
         v_news = ("🗞️ Haber", "🔴 Şok", RED)
     elif news_status == "SOK" and news_absorbed:
         v_news = ("🗞️ Haber", "🟡 Sindirildi", AMBER)
@@ -78,7 +82,10 @@ def build_unified_verdict(
     else:
         v_news = ("🗞️ Haber", "🟢 Temiz", "#2dd4bf")
 
-    if crisis:
+    regime_unverified = (regime_code == "VERI_DOGRULANAMADI") or (reg.get("regime_verified") is False)
+    if regime_unverified:
+        v_regime = ("🌍 Piyasa", "⚠️ Doğrulanamadı", AMBER)
+    elif crisis:
         v_regime = ("🌍 Piyasa", f"🔴 Kriz ({vix:.0f})", RED)
     elif regime_code == "DUZELTME_BASKISI" or vix >= 21.5:
         v_regime = ("🌍 Piyasa", f"🟠 Baskı ({vix:.0f})", "#ff9100")
@@ -109,7 +116,14 @@ def build_unified_verdict(
     else:
         v_tech = ("📉 Teknik", "🔵 Yüksek", BLUE)
 
-    if days_e is not None and 0 <= days_e <= 14:
+    earn_unverified = (
+        days_e is None
+        and not sym.endswith(".IS")
+        and ((dip.get("earnings_verified") is False) or (earn.get("earnings_verified") is False))
+    )
+    if earn_unverified:
+        v_earn = ("📅 Bilanço", "⚠️ Doğrulanamadı", AMBER)
+    elif days_e is not None and 0 <= days_e <= 14:
         v_earn = ("📅 Bilanço", f"🔴 {days_e}g Yakın", RED)
     elif days_e is not None and days_e <= 25:
         v_earn = ("📅 Bilanço", f"🟡 {days_e}g", AMBER)
@@ -221,11 +235,16 @@ def build_unified_verdict(
         )
         size_note = " Mevcut piyasa/haber ortamında planlanan parçanın **yarısıyla** giriş önerilir." if size_hint == "YARIM" else ""
         rr_txt = f", Ödül/Risk **{rr_ratio:.2f}R**" if rr_ratio is not None else ""
+        stop_txt = (
+            f"Kademe stopu **${active_stop:.2f}** (ana iptal: **${stop_lvl:.2f}**)"
+            if (active_stop > 0 and abs(active_stop - stop_lvl) >= 0.01)
+            else f"Kaçış sınırı **${stop_lvl:.2f}**"
+        )
         summary_tr = (
             f"{sym} haber, rejim, dönüş onayı ve yapay zeka (**%{ai_wp or 58}** hedef olasılığı{rr_txt}) dahil "
-            f"tüm kalkanlardan geçti. Kaçış sınırı **${stop_lvl:.2f}**, ilk hedef **${tp1:.2f}**.{abs_note}{size_note}"
+            f"tüm kalkanlardan geçti. {stop_txt}, ilk hedef **${tp1:.2f}**.{abs_note}{size_note}"
         )
-        next_trigger_tr = f"Stop (**${stop_lvl:.2f}**) altında kapanış olmadıkça ilk hedef **${tp1:.2f}** izlenir."
+        next_trigger_tr = f"Kademe stopu (**${active_stop:.2f}**) altında kapanış olmadıkça ilk hedef **${tp1:.2f}** izlenir."
 
     elif state_code == "PUSUDA_IZLE":
         if days_e is not None and 0 <= days_e <= 14:
