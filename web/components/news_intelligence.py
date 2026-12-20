@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import hashlib
+import json
+import os
 import re
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -45,7 +48,42 @@ SYMBOL_ALIASES: dict[str, list[str]] = {
     "GEV": ["ge vernova"],
     "SMCI": ["super micro", "supermicro"],
     "ARM": ["arm holdings"],
+    "AAPL": ["apple"],
+    "MSFT": ["microsoft"],
+    "GOOGL": ["google", "alphabet"],
+    "AMZN": ["amazon"],
+    "META": ["meta platforms", "facebook"],
+    "TSLA": ["tesla"],
+    "INTC": ["intel"],
+    "QCOM": ["qualcomm"],
+    "AMAT": ["applied materials"],
+    "LRCX": ["lam research"],
+    "KLAC": ["kla corp", "kla corporation"],
+    "SNPS": ["synopsys"],
+    "PANW": ["palo alto networks"],
+    "CRWD": ["crowdstrike"],
+    "PLTR": ["palantir"],
+    "DELL": ["dell technologies", "dell"],
+    "ORCL": ["oracle"],
+    "IBM": ["ibm"],
+    "CSCO": ["cisco"],
+    "TXN": ["texas instruments"],
+    "ASML": ["asml"],
+    "JPM": ["jpmorgan", "jp morgan"],
+    "XOM": ["exxon", "exxonmobil"],
+    "CVX": ["chevron"],
+    "NFLX": ["netflix"],
+    "THYAO.IS": ["türk hava yolları", "turk hava yollari", "thyao", "thy"],
+    "ASELS.IS": ["aselsan", "asels"],
+    "TUPRS.IS": ["tüpraş", "tupras", "tuprs"],
+    "KCHOL.IS": ["koç holding", "koc holding", "kchol"],
+    "BIMAS.IS": ["bim mağazalar", "bimas"],
+    "EREGL.IS": ["ereğli", "eregli", "eregl"],
 }
+
+_LLM_ARBITER_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_AI_CONFIG_PATH = os.path.join(_PROJECT_ROOT, "web", "data", "ai_provider_config.json")
 
 SEMIS_SET = {
     "MU", "MRVL", "COHR", "NVDA", "AVGO", "AMD",
@@ -105,6 +143,8 @@ GREEN_EVENTS: list[str] = [
     "upgrade", "upgrades", "upgraded", "raises guidance", "raised guidance",
     "beats", "record revenue", "record quarter", "wins contract", "awarded",
     "partnership", "buyback", "repurchase", "approval", "successful launch",
+    "top pick", "top picks", "best idea", "outperform", "overweight",
+    "price target raised", "raises target", "raised target", "lifts target",
 ]
 
 PRICE_MOVE_WORDS: list[str] = [
@@ -324,9 +364,24 @@ _BENIGN_REGEXES: list[str] = [
     r"\bstrike(?:s|d|ing)?\b[^.,;]{0,30}\b(?:deal|deals|agreement|partnership|pact|alliance|contract|price|prices)\b",
     r"\b(?:options?|calls?|puts?)\b[^.,;]{0,20}\bstrikes?\b",
     r"\bhalt(?:s|ed|ing)?\b[^.,;]{0,30}\b(?:losing|losses|slide|drop|decline|selloff|sell-off|slump|skid|bleeding)\b",
+    # Fiyat/ralli duraklaması (operasyon veya fabrika durması DEĞİLDİR)
+    r"\bstall(?:s|ed|ing)?\b[^.,;]{0,35}\b(?:rally|rallies|gains?|stocks?|shares?|momentum|advance|climb|rebound|run|surge|market|nasdaq|s&p|chip\s+rally|sector)\b",
+    r"\b(?:rally|rallies|gains?|stocks?|shares?|momentum|advance|rebound|surge)\b[^.,;]{0,20}\bstall(?:s|ed|ing)?\b",
+    # Negasyon ve çözülme kalıpları (yalnızca doğrudan olay nesnesine bağlı olduğunda; "closes lower after opens probe" asla maskelenmez!)
+    r"\bno\s+(?:delay|delays|halt|outage|recall|dilution|lawsuit|downgrade|fraud|sanctions?|probe|investigation)\b",
+    r"\b(?:avoids?|dodges?|escapes?|clears?|dismisses?|settles?|ends?|drops?)\s+(?:the\s+|an?\s+|its\s+|his\s+|her\s+|antitrust\s+|sec\s+|federal\s+|doj\s+|class\s+action\s+)?(?:lawsuit|probe|investigation|charges?|antitrust|sanctions?|bankruptcy|default|ban|downgrade)\b",
+    r"\bcloses?\s+(?:the\s+|an?\s+|its\s+|sec\s+|federal\s+|doj\s+)?(?:lawsuit|probe|investigation|case)\b",
+    r"\b(?:dismisses?|rejects?|refutes?|denies?)\s+(?:the\s+|a\s+|an\s+|its\s+)?(?:short\s+report|fraud|rumors?|allegations?)\b",
     r"\bby\s+default\b",
     r"\b(?:analysts?|investors?|traders?)\s+recalls?\b",
 ]
+
+_POSITIVE_REVERSAL_REGEXES: list[str] = [
+    r"\b(?:reverses?|lifts?|removes?|rescinds?|walks?\s+back|scraps?|drops?|ends?)\b[^.,;]{0,40}\b(?:downgrades?|cuts?|bans?|restrictions?|tariffs?|probes?|investigations?|halts?|sanctions?)\b",
+]
+
+# Kısa, genel İngilizce kelimeyle çakışabilecek semboller (cümle içi büyük harf bile risklidir: BE, T, ON, AI vb.)
+_AMBIGUOUS_SHORT_TICKERS = {"BE", "A", "I", "IT", "ON", "AI", "ALL", "NOW", "LOW", "SO", "T", "V", "C", "F"}
 
 
 def _has_keyword(text_low: str, kw: str) -> bool:
@@ -335,33 +390,275 @@ def _has_keyword(text_low: str, kw: str) -> bool:
     return bool(re.search(pattern, text_low))
 
 
-def classify_headline(title: str, symbol: str) -> dict[str, Any]:
-    """Haber başlığını olay kategorisine ayırır ve şirkete özel olup olmadığını belirler."""
+def _mentions_symbol(text: str, symbol: str) -> bool:
+    """Metnin belirli bir sembol veya takma adına referans verip vermediğini kontrol eder."""
+    if not text:
+        return False
     sym = symbol.strip().upper()
     base = sym.replace(".IS", "")
-    aliases = _get_aliases(sym)
-    low = (title or "").lower()
-    cleaned_low = low
+    low = text.lower()
+    if any(_has_keyword(low, a) for a in _get_aliases(sym)):
+        return True
+    if base in _AMBIGUOUS_SHORT_TICKERS:
+        # Kısa sembolleri sadece parantez içi ($BE) veya (BE) ticker olarak yakala
+        return bool(re.search(rf"(?:\${re.escape(base)}\b|\({re.escape(base)}\)|:{re.escape(base)}\b)", text))
+    return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(base)}(?![A-Za-z0-9])", text))
+
+
+def _detect_other_companies(text: str, target_symbol: str) -> list[str]:
+    """Metin içinde hedef şirket dışındaki bilinen şirketleri döndürür."""
+    target = target_symbol.strip().upper()
+    target_base = target.replace(".IS", "")
+    found: list[str] = []
+    seen: set[str] = set()
+    low = (text or "").lower()
+    for sym, aliases in SYMBOL_ALIASES.items():
+        base = sym.replace(".IS", "")
+        if sym == target or base == target_base or sym in seen:
+            continue
+        matched = any(_has_keyword(low, a) for a in aliases)
+        if not matched and len(base) >= 3 and base not in _AMBIGUOUS_SHORT_TICKERS:
+            matched = bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(base)}(?![A-Za-z0-9])", text or ""))
+        if matched:
+            seen.add(sym)
+            found.append(sym)
+    return found
+
+
+def _split_clauses(title: str) -> list[str]:
+    """Başlığı noktalama ve zıtlık/karşılaştırma bağlaçlarından yan cümleciklere ayırır."""
+    if not title:
+        return []
+    parts = re.split(r"\s*(?:;|\s\|\s|\s—\s|\s–\s)\s*", title.strip())
+    clauses: list[str] = []
+    sub_pat = re.compile(
+        r"\b(?:while|whereas|although|though|versus|vs\.?)\b"
+        r"|,\s*(?=(?:but|while|whereas|prefers?|favors?|picks?|upgrades?|names?|touts?|sees?|calls?|bullish\s+on)\b)"
+        r"|\s+\b(?:but|as)\b\s+",
+        flags=re.IGNORECASE,
+    )
+    for part in parts:
+        sub_parts = [p.strip(" ,:-") for p in sub_pat.split(part) if p and p.strip(" ,:-")]
+        clauses.extend(sub_parts or ([part.strip()] if part.strip() else []))
+    return clauses
+
+
+def _extract_target_clauses(title: str, symbol: str) -> tuple[list[str], list[str], bool]:
+    """
+    Özne-odaklı yan cümle seçimi:
+    - Hedef şirket geçen cümleler -> hedefe ait
+    - Sadece rakip şirket geçen cümleler -> hariç tutulur
+    - Hiç şirket adı geçmeyen devam cümlesi -> önceki cümle rakibe özel değilse hedefe dahil edilir
+    Dönüş: (target_clauses, other_companies_in_title, company_specific)
+    """
+    all_others = _detect_other_companies(title, symbol)
+    company_specific = _mentions_symbol(title, symbol)
+    clauses = _split_clauses(title)
+    if not clauses:
+        return [title], all_others, company_specific
+
+    target_clauses: list[str] = []
+    prev_was_other_only = False
+    for cl in clauses:
+        has_t = _mentions_symbol(cl, symbol)
+        others = _detect_other_companies(cl, symbol)
+        if has_t:
+            target_clauses.append(cl)
+            prev_was_other_only = False
+        elif others:
+            # Sadece başka şirket(ler)den bahsediyor -> hedefe ait değil
+            prev_was_other_only = True
+        else:
+            # Şirket adı içermeyen yan cümle (zamir / devam)
+            if company_specific and not prev_was_other_only:
+                target_clauses.append(cl)
+            # Eğer başlıkta hiç şirket geçmiyorsa yine de genel makro/olay bağlamını koru
+            elif not company_specific:
+                target_clauses.append(cl)
+
+    if not target_clauses:
+        return [], all_others, company_specific
+    return target_clauses, all_others, company_specific
+
+
+def _min_entity_distance(text: str, symbol: str, kw_start: int) -> int:
+    """Metinde hedef (veya rakip) şirket adının anahtar kelimeye en yakın karakter mesafesi."""
+    sym = symbol.strip().upper()
+    base = sym.replace(".IS", "")
+    low = text.lower()
+    best = 10_000
+    tokens = list(_get_aliases(sym))
+    if base not in _AMBIGUOUS_SHORT_TICKERS:
+        tokens.append(base.lower())
+    for tok in tokens:
+        for m in re.finditer(rf"(?<![a-zçğıöşü0-9]){re.escape(tok.lower())}(?![a-zçğıöşü0-9])", low):
+            dist = min(abs(m.start() - kw_start), abs(m.end() - kw_start))
+            if dist < best:
+                best = dist
+    return best
+
+
+def _get_gemini_key() -> str:
+    env_k = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if env_k and len(env_k) >= 16:
+        return env_k
+    if os.path.exists(_AI_CONFIG_PATH):
+        try:
+            with open(_AI_CONFIG_PATH, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            k = (cfg.get("gemini_api_key") or "").strip()
+            if k and len(k) >= 16:
+                return k
+        except Exception:
+            pass
+    return ""
+
+
+def _llm_verify_ambiguous_red(
+    title: str,
+    symbol: str,
+    other_companies: list[str],
+    category_label: str,
+) -> dict[str, Any] | None:
+    """
+    Çoklu-şirket içeren belirsiz kırmızı başlıklar için önbellekli opsiyonel Gemini 3.8 Flash mikro-hakemi.
+    Hata/anahtar yokluğunda None döner ve deterministik kural sonucu korunur.
+    """
+    if os.getenv("NEWS_LLM_ARBITER", "1") != "1" or not other_companies:
+        return None
+    api_key = _get_gemini_key()
+    if not api_key:
+        return None
+
+    sym = symbol.strip().upper()
+    digest = hashlib.sha256((title or "").strip().lower().encode("utf-8")).hexdigest()[:24]
+    cache_key = (sym, digest)
+    if cache_key in _LLM_ARBITER_CACHE:
+        return _LLM_ARBITER_CACHE[cache_key]
+
+    prompt = (
+        f"You are a financial news entity-attribution judge. "
+        f"Headline: {title!r}. Target ticker: {sym}. Other tickers mentioned: {other_companies}. "
+        f"Rule engine flagged potential shock: {category_label!r}. "
+        f"Answer strictly as JSON with keys: "
+        f'applies_to_target (bool: true ONLY if the negative event directly harms {sym}), '
+        f'sentiment ("NEGATIVE"|"POSITIVE"|"NEUTRAL" specifically for {sym}), '
+        f'is_material_shock (bool: true ONLY if it is a real fundamental/operational/rating shock, not a price move or reversal). '
+        f"No markdown, JSON only."
+    )
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+    headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 120},
+    }
+    try:
+        resp = requests.post(url, headers=headers, json=body, timeout=4.0)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        txt = (
+            data.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "")
+            .strip()
+        )
+        txt = re.sub(r"^```(?:json)?|```$", "", txt, flags=re.IGNORECASE).strip()
+        parsed = json.loads(txt)
+        if isinstance(parsed, dict) and "applies_to_target" in parsed:
+            _LLM_ARBITER_CACHE[cache_key] = parsed
+            return parsed
+    except Exception:
+        return None
+    return None
+
+
+def classify_headline(title: str, symbol: str) -> dict[str, Any]:
+    """Özne-odaklı yan cümle ayrıştırmasıyla haber başlığını olay kategorisine ayırır."""
+    sym = symbol.strip().upper()
+    raw_title = (title or "").strip()
+    target_clauses, other_companies, company_specific = _extract_target_clauses(raw_title, sym)
+
+    # Hedef cümle yoksa ama başka şirket varsa bu başlık tamamen rakip şirketle ilgilidir
+    if not target_clauses:
+        return {
+            "category_level": "NEUTRAL",
+            "category_label": "Diğer Şirket Haberi",
+            "company_specific": False,
+            "attribution_method": "clause_rules",
+            "other_companies": other_companies,
+        }
+
+    scope_text = " ; ".join(target_clauses)
+    scope_low = scope_text.lower()
+    cleaned_low = scope_low
+
+    # Tersine çevirme (örn. "reverses downgrade", "lifts ban") pozitif katalizör sayılır
+    has_positive_reversal = any(re.search(rx, scope_low) for rx in _POSITIVE_REVERSAL_REGEXES)
+    for rx in _POSITIVE_REVERSAL_REGEXES:
+        cleaned_low = re.sub(rx, " ", cleaned_low)
     for rx in _BENIGN_REGEXES:
         cleaned_low = re.sub(rx, " ", cleaned_low)
 
-    company_specific = any(_has_keyword(low, a) for a in aliases) or bool(
-        re.search(rf"\b{re.escape(base)}\b", title or "")
-    )
-
+    # Önce hedef yan cümlede gerçek kırmızı olay ara (ve aynı cümle içinde rakip yakınlık kontrolü yap)
     for label, keywords in RED_EVENTS.items():
-        if any(_has_keyword(cleaned_low, kw) for kw in keywords):
+        for kw in keywords:
+            pat = (
+                rf"(?<![a-zçğıöşü0-9]){re.escape(kw.lower())}(?:s|ed|ing)?(?![a-zçğıöşü0-9])"
+                if len(kw) >= 4 and " " not in kw
+                else rf"(?<![a-zçğıöşü0-9]){re.escape(kw.lower())}(?![a-zçğıöşü0-9])"
+            )
+            m = re.search(pat, cleaned_low)
+            if not m:
+                continue
+
+            # Aynı yan cümlede hem hedef hem rakip varsa kırmızı kelime kime daha yakın?
+            if company_specific and other_companies:
+                dist_target = _min_entity_distance(scope_text, sym, m.start())
+                dist_other = min(_min_entity_distance(scope_text, oc, m.start()) for oc in other_companies)
+                if dist_other < dist_target and dist_other <= 35 and dist_target > 45:
+                    continue
+
+            # Çoklu-şirket belirsizliğinde opsiyonel Gemini 3.8 mikro-hakemi
+            attribution_method = "clause_rules"
+            if company_specific and other_companies:
+                verdict = _llm_verify_ambiguous_red(raw_title, sym, other_companies, label)
+                if verdict is not None:
+                    attribution_method = "llm_arbiter"
+                    if not verdict.get("applies_to_target", True) or not verdict.get("is_material_shock", True):
+                        sent = str(verdict.get("sentiment") or "NEUTRAL").upper()
+                        if sent == "POSITIVE":
+                            return {
+                                "category_level": "GREEN",
+                                "category_label": "Pozitif Katalizör",
+                                "company_specific": company_specific,
+                                "attribution_method": attribution_method,
+                                "other_companies": other_companies,
+                            }
+                        return {
+                            "category_level": "NEUTRAL",
+                            "category_label": "Hedef Şirketi Doğrudan Etkilemeyen Haber",
+                            "company_specific": company_specific,
+                            "attribution_method": attribution_method,
+                            "other_companies": other_companies,
+                        }
+
             return {
                 "category_level": "RED",
                 "category_label": label,
                 "company_specific": company_specific,
+                "attribution_method": attribution_method,
+                "other_companies": other_companies,
             }
 
-    if any(_has_keyword(cleaned_low, kw) for kw in GREEN_EVENTS):
+    if has_positive_reversal or any(_has_keyword(cleaned_low, kw) for kw in GREEN_EVENTS):
         return {
             "category_level": "GREEN",
             "category_label": "Pozitif Katalizör",
             "company_specific": company_specific,
+            "attribution_method": "clause_rules",
+            "other_companies": other_companies,
         }
 
     if any(_has_keyword(cleaned_low, kw) for kw in ORANGE_MACRO):
@@ -369,6 +666,8 @@ def classify_headline(title: str, symbol: str) -> dict[str, Any]:
             "category_level": "ORANGE",
             "category_label": "Sektör / Makro Baskı",
             "company_specific": company_specific,
+            "attribution_method": "clause_rules",
+            "other_companies": other_companies,
         }
 
     if any(_has_keyword(cleaned_low, kw) for kw in PRICE_MOVE_WORDS):
@@ -376,12 +675,16 @@ def classify_headline(title: str, symbol: str) -> dict[str, Any]:
             "category_level": "PRICE_MOVE",
             "category_label": "Fiyat Hareketi Özeti",
             "company_specific": company_specific,
+            "attribution_method": "clause_rules",
+            "other_companies": other_companies,
         }
 
     return {
         "category_level": "NEUTRAL",
         "category_label": "Genel Haber",
         "company_specific": company_specific,
+        "attribution_method": "clause_rules",
+        "other_companies": other_companies,
     }
 
 
