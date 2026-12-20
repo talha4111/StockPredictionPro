@@ -9,6 +9,7 @@ web/data/users.json
 web/data/portfolio_transactions.json
 web/data/ai_chat_sessions.json
 web/data/ai_analyst_memory.json
+web/data/system_health_events.jsonl
 test_*_journal*.jsonl
 QuantBot/.env
 QuantBot/aktif_detay.json

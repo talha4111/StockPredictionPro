@@ -45,6 +45,11 @@ pg = st.navigation({
 
 from web.components.security_shield import apply_security_shield, render_security_shield_widget  # noqa: E402
 from web.components.auth import render_login_gate, render_sidebar_user_profile  # noqa: E402
+from web.components.system_health import (  # noqa: E402
+    record_health_event,
+    render_sidebar_health_widget,
+    render_stale_data_banner,
+)
 
 # ─── SİBER GÜVENLİK KALKANI & WAF SAVUNMASI (LAYER 3) ───
 apply_security_shield()
@@ -53,20 +58,36 @@ apply_security_shield()
 render_login_gate()
 
 # ─── Sidebar: Kullanıcı Profili ───
+user_session = st.session_state.get("user", {})
+is_admin = (user_session.get("role") == "admin")
 with st.sidebar:
     render_sidebar_user_profile()
 
     # Yönetici (Admin) ise Güvenlik Kalkanı Denetim Widget'ını Göster
-    user_session = st.session_state.get("user", {})
-    if user_session.get("role") == "admin":
+    if is_admin:
         render_security_shield_widget()
 
-    st.caption("StockPredictionPro · v3.3")
+    render_sidebar_health_widget(is_admin=is_admin)
+    st.caption("StockPredictionPro · v3.4")
 
-# ─── Güvenli Çalıştırma & Hata Kalkanı ───
+# ─── Bayat Tarama Verisi Global Uyarı Şeridi ───
+render_stale_data_banner(max_business_days=3)
+
+# ─── Güvenli Çalıştırma & Kara Kutu Hata Kalkanı ───
 try:
     pg.run()
-except Exception:
-    st.error("Piyasa veri sağlayıcısı geçici olarak yanıt vermedi. Birkaç saniye sonra tekrar deneyin.")
+except Exception as exc:
+    record_health_event(
+        "streamlit_page",
+        "ERROR",
+        f"{type(exc).__name__}: {exc}",
+        source="web_app",
+        error=exc,
+    )
+    st.error("Bir veri veya işlem hatası oluştu. Hata kara kutuya kaydedildi; birkaç saniye sonra tekrar deneyin.")
+    if is_admin:
+        import traceback as _tb
+        with st.expander("🛠️ Yönetici Hata Detayı (Kara Kutu)"):
+            st.code(_tb.format_exc(), language="python")
     if st.button("Sayfayı Yeniden Yükle", type="primary", use_container_width=True):
         st.rerun()

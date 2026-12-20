@@ -313,6 +313,14 @@ SEKTOR_ETFLERI = {
 #  2. YARDIMCI FONKSİYONLAR
 # ============================================================
 
+def _log_macro_health(component, status, message, source=''):
+    try:
+        from web.components.system_health import record_health_event
+        record_health_event(component, status, message, source=source)
+    except Exception:
+        pass
+
+
 def _yahoo_v8_chart_df(symbol, range_str='1y'):
     """Crumb-free Yahoo Finance v8 chart API fallback returning a daily Close DataFrame."""
     from urllib.parse import quote
@@ -403,6 +411,7 @@ def vix_verisi_oku():
     try:
         cboe_res = _vix_cboe_csv_oku()
         if cboe_res.uygun:
+            _log_macro_health('macro_vix', 'DEGRADED', f'yfinance düştü; CBOE CSV kullanıldı ({errors[0] if errors else ""})', 'cboe_csv')
             return cboe_res
         errors.append(f'cboe_csv: {cboe_res.error}')
     except Exception as exc:
@@ -417,6 +426,7 @@ def vix_verisi_oku():
             if taze:
                 deger = float(df_v8['Close'].iloc[-1])
                 if np.isfinite(deger) and deger > 0:
+                    _log_macro_health('macro_vix', 'DEGRADED', 'yfinance+CBOE düştü; Yahoo v8 kullanıldı', 'yahoo_v8_chart')
                     return VeriSonucu(value=deger, status='OK', source='yahoo_v8_chart', as_of=veri_tarihi)
             errors.append(f'yahoo_v8: eski ({veri_tarihi})')
         else:
@@ -424,7 +434,9 @@ def vix_verisi_oku():
     except Exception as exc:
         errors.append(f'yahoo_v8: {type(exc).__name__}')
 
-    return VeriSonucu(error='; '.join(errors)[:180] or 'VIX okunamadi')
+    err_msg = '; '.join(errors)[:180] or 'VIX okunamadi'
+    _log_macro_health('macro_vix', 'ERROR', err_msg, 'all_failed')
+    return VeriSonucu(error=err_msg)
 
 
 def vix_oku():
@@ -466,6 +478,7 @@ def spy_12ay_verisi_oku():
                 son = float(df_v8['Close'].iloc[-1])
                 if np.isfinite(ilk) and np.isfinite(son) and ilk > 0:
                     getiri = (son - ilk) / ilk
+                    _log_macro_health('macro_spy', 'DEGRADED', 'yfinance SPY düştü; Yahoo v8 kullanıldı', 'yahoo_v8_chart')
                     return VeriSonucu(value=getiri, status='OK', source='yahoo_v8_chart', as_of=veri_tarihi)
             errors.append(f'yahoo_v8: eski ({veri_tarihi})')
         else:
@@ -473,7 +486,9 @@ def spy_12ay_verisi_oku():
     except Exception as exc:
         errors.append(f'yahoo_v8: {type(exc).__name__}')
 
-    return VeriSonucu(error='; '.join(errors)[:180] or 'SPY okunamadi')
+    err_msg = '; '.join(errors)[:180] or 'SPY okunamadi'
+    _log_macro_health('macro_spy', 'ERROR', err_msg, 'all_failed')
+    return VeriSonucu(error=err_msg)
 
 
 def spy_12ay_getiri():

@@ -456,13 +456,21 @@ def analyze_stock_dip(
             gates.append(f"Ödül/Risk oranı {rr_ratio} (en az 1.5 gerekli)")
         if earnings_block:
             gates.append(f"Bilançoya {days_to_earnings} gün var (14 günden az)")
+        elif (not symbol.endswith(".IS")) and (not earnings_verified) and (days_to_earnings is None):
+            gates.append("Bilanço takvimi doğrulanamadı (kaynak hatası — manuel kontrol gerekli)")
+        if regime_code == "VERI_DOGRULANAMADI":
+            gates.append("Piyasa makro rejimi (VIX/SPY) doğrulanamadı")
         if crisis and current_price > zone2_high:
             gates.append(
                 f"Piyasa yüksek korku rejiminde (VIX {vix_value:.1f}); sadece 2. kademe (${zone2_low:.2f}–${zone2_high:.2f}) bölgesinde alım"
             )
 
         top_red = (news.get("red_events") or [{}])[0] if news.get("red_events") else None
-        if news.get("status") == "SOK" and not news.get("absorbed"):
+        if news.get("status") == "DOGRULANAMADI" or news.get("news_verified") is False:
+            news_check_ok = False
+            news_detail = "⚠️ Haber kaynaklarına erişilemedi — kör uçuş engeli aktif"
+            gates.append("Haber akışı doğrulanamadı (kaynak erişim hatası)")
+        elif news.get("status") == "SOK" and not news.get("absorbed"):
             news_check_ok = False
             news_detail = (
                 f"{top_red.get('category_label', 'Kötü Haber')}: {top_red.get('title', '')}"
@@ -644,7 +652,12 @@ def analyze_stock_dip(
             "earnings_source": earnings_source,
             "updated_at": datetime.now().strftime("%H:%M:%S"),
         }
-    except Exception:
+    except Exception as exc:
+        try:
+            from web.components.system_health import record_health_event
+            record_health_event("dip_hunter", "ERROR", f"analyze_stock_dip başarısız: {exc}", source="dip_hunter", error=exc, symbol=symbol)
+        except Exception:
+            pass
         return None
 
 
@@ -1016,7 +1029,12 @@ def analyze_stock_exit(symbol: str, user_pos: dict | None = None) -> dict | None
             "total_lots_count": len(lots),
             "updated_at": datetime.now().strftime("%H:%M:%S"),
         }
-    except Exception:
+    except Exception as exc:
+        try:
+            from web.components.system_health import record_health_event
+            record_health_event("dip_hunter_exit", "ERROR", f"analyze_stock_exit başarısız: {exc}", source="dip_hunter", error=exc, symbol=symbol)
+        except Exception:
+            pass
         return None
 
 

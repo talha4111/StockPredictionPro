@@ -44,7 +44,34 @@ def get_market_regime_summary() -> dict:
         vix = _get_close("^VIX")
         tnx = _get_close("^TNX")
 
-        spy_price = float(spy.iloc[-1]) if len(spy) else 0.0
+        if len(spy) == 0 and len(vix) == 0:
+            raise RuntimeError("yf.download SPY/VIX boş döndü")
+
+        used_fallback = False
+        if len(vix) == 0:
+            try:
+                import stock_value_engine as _sve
+                vr = _sve.vix_verisi_oku()
+                if vr.uygun and vr.value is not None:
+                    vix = pd.Series([float(vr.value)])
+                    used_fallback = True
+            except Exception:
+                pass
+
+        if len(spy) == 0:
+            try:
+                import stock_value_engine as _sve
+                df_s = _sve._yahoo_v8_chart_df("SPY", range_str="1y")
+                if df_s is not None and not df_s.empty:
+                    spy = df_s["Close"].dropna()
+                    used_fallback = True
+            except Exception:
+                pass
+
+        if len(spy) == 0 or len(vix) == 0:
+            raise RuntimeError("SPY veya VIX verisi eksik (yedekler dahil)")
+
+        spy_price = float(spy.iloc[-1])
         spy_sma50 = float(spy.rolling(50).mean().iloc[-1]) if len(spy) >= 50 else spy_price
         spy_sma200 = float(spy.rolling(200).mean().iloc[-1]) if len(spy) >= 200 else spy_price * 0.92
         spy_2w_ret = ((spy_price / float(spy.iloc[-11])) - 1.0) * 100.0 if len(spy) >= 11 else 0.0
@@ -52,11 +79,23 @@ def get_market_regime_summary() -> dict:
         smh_price = float(smh.iloc[-1]) if len(smh) else 0.0
         smh_2w_ret = ((smh_price / float(smh.iloc[-11])) - 1.0) * 100.0 if len(smh) >= 11 else 0.0
 
-        vix_val = float(vix.iloc[-1]) if len(vix) else 18.5
+        vix_val = float(vix.iloc[-1])
         vix_5d_chg = ((vix_val / float(vix.iloc[-6])) - 1.0) * 100.0 if len(vix) >= 6 else 0.0
 
         tnx_val = float(tnx.iloc[-1]) if len(tnx) else 4.2
         tnx_2w_chg = (tnx_val - float(tnx.iloc[-11])) if len(tnx) >= 11 else 0.0
+
+        regime_src = "fallback_cboe_v8" if used_fallback else "yfinance"
+        try:
+            from web.components.system_health import record_health_event
+            record_health_event(
+                "market_regime",
+                "DEGRADED" if used_fallback else "OK",
+                "Makro rejim yedek kaynakla kurtarıldı" if used_fallback else "Makro rejim güncel",
+                source=regime_src,
+            )
+        except Exception:
+            pass
 
         # Rejim Karar Mantığı
         if vix_val >= 28.0 or (spy_price < spy_sma200 and vix_val >= 23.0):
@@ -110,22 +149,79 @@ def get_market_regime_summary() -> dict:
             "vix_5d_chg": round(vix_5d_chg, 1),
             "tnx_val": round(tnx_val, 2),
             "tnx_2w_chg": round(tnx_2w_chg, 2),
+            "regime_verified": True,
+            "regime_source": regime_src,
             "updated_at": datetime.now().strftime("%H:%M"),
         }
-    except Exception:
+    except Exception as exc:
+        # Self-Healing: yf.download çöktüyse CBOE VIX CSV + Yahoo v8 Chart ile kurtarmayı dene
+        try:
+            import stock_value_engine as _sve
+            vr = _sve.vix_verisi_oku()
+            df_spy = _sve._yahoo_v8_chart_df("SPY", range_str="1y")
+            if vr.uygun and vr.value is not None and df_spy is not None and len(df_spy) >= 20:
+                spy_s = df_spy["Close"].dropna()
+                spy_price = float(spy_s.iloc[-1])
+                spy_sma50 = float(spy_s.rolling(50).mean().iloc[-1]) if len(spy_s) >= 50 else spy_price
+                spy_sma200 = float(spy_s.rolling(200).mean().iloc[-1]) if len(spy_s) >= 200 else spy_price * 0.92
+                spy_2w_ret = ((spy_price / float(spy_s.iloc[-11])) - 1.0) * 100.0 if len(spy_s) >= 11 else 0.0
+                vix_val = float(vr.value)
+
+                if vix_val >= 28.0 or (spy_price < spy_sma200 and vix_val >= 23.0):
+                    rc, rb, rcol = "KRIZ_YUKSEK_RISK", "🔴 YÜKSEK KORKU / SAVUNMA REJİMİ", "#ef5350"
+                elif spy_price < spy_sma50 or vix_val >= 21.5:
+                    rc, rb, rcol = "DUZELTME_BASKISI", "🟠 SEKTÖREL DÜZELTME / RİSKTEN KAÇIŞ", "#ff9100"
+                elif spy_price >= spy_sma50 and spy_price >= spy_sma200 and vix_val < 18.5:
+                    rc, rb, rcol = "GUCLU_BOGA", "🟢 GÜÇLÜ YÜKSELİŞ / RİSK İŞTAHI AÇIK", "#00c853"
+                else:
+                    rc, rb, rcol = "SECICI_YATAY", "🟡 SEÇİCİ / DALGALI PİYASA REJİMİ", "#29b6f6"
+
+                try:
+                    from web.components.system_health import record_health_event
+                    record_health_event("market_regime", "DEGRADED", f"yf.download hata ({type(exc).__name__}); {vr.source}+v8 ile kurtarıldı", source="fallback_cboe_v8")
+                except Exception:
+                    pass
+                return {
+                    "regime_code": rc,
+                    "regime_badge": rb,
+                    "regime_color": rcol,
+                    "summary": f"Yedek veri hattından kurtarıldı (VIX: {vix_val:.1f}, S&P 500 2H: %{spy_2w_ret:+.1f}).",
+                    "hunter_rule": "Kademeli alım ve kâr koruma kurallarına sadık kal.",
+                    "spy_price": round(spy_price, 2),
+                    "spy_2w_ret": round(spy_2w_ret, 2),
+                    "smh_2w_ret": 0.0,
+                    "vix_val": round(vix_val, 2),
+                    "vix_5d_chg": 0.0,
+                    "tnx_val": 4.2,
+                    "tnx_2w_chg": 0.0,
+                    "regime_verified": True,
+                    "regime_source": f"{vr.source}+yahoo_v8_chart",
+                    "updated_at": datetime.now().strftime("%H:%M"),
+                }
+        except Exception:
+            pass
+
+        # FAIL-CLOSED: Asla sahte "SECICI_YATAY / VIX 18.5" normal piyasa döndürme!
+        try:
+            from web.components.system_health import record_health_event
+            record_health_event("market_regime", "UNVERIFIED", str(exc), source="all_failed", error=exc)
+        except Exception:
+            pass
         return {
-            "regime_code": "SECICI_YATAY",
-            "regime_badge": "🟡 SEÇİCİ / DALGALI PİYASA REJİMİ",
-            "regime_color": "#29b6f6",
-            "summary": "Piyasa dengeli seyrediyor, hisse bazlı seçici hareketler ön planda.",
-            "hunter_rule": "Kademeli alım ve kâr koruma kurallarına sadık kal.",
+            "regime_code": "VERI_DOGRULANAMADI",
+            "regime_badge": "⚠️ PİYASA REJİMİ DOĞRULANAMADI",
+            "regime_color": "#ffa726",
+            "summary": "VIX ve S&P 500 verileri şu an birincil ve yedek kaynaklardan alınamadı. Kör uçuşu önlemek için yeni tam boy alımlar durduruldu.",
+            "hunter_rule": "Piyasa verileri doğrulanana kadar yeni alım yapma; mevcut stoplara sadık kal.",
             "spy_price": 0.0,
             "spy_2w_ret": 0.0,
             "smh_2w_ret": 0.0,
-            "vix_val": 18.5,
+            "vix_val": 0.0,
             "vix_5d_chg": 0.0,
-            "tnx_val": 4.2,
+            "tnx_val": 0.0,
             "tnx_2w_chg": 0.0,
+            "regime_verified": False,
+            "regime_source": "unverified",
             "updated_at": datetime.now().strftime("%H:%M"),
         }
 

@@ -1,0 +1,32 @@
+name: Borsa Birim Testleri (CI)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '**.py'
+      - 'requirements.txt'
+      - '.github/workflows/**'
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  pytest_equity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies
+        run: |
+          pip install --quiet pytest yfinance pandas numpy scipy requests scikit-learn matplotlib lxml curl_cffi streamlit
+
+      - name: Run Equity Test Suite
+        run: |
+          python -m pytest tests/ test_stock_value_foundation.py test_stock_shadow_paper.py test_stock_scan_report.py test_sec_point_in_time.py -q

@@ -35,11 +35,15 @@ jobs:
           git fetch origin scan-data:scan-data 2>/dev/null || true
           git checkout scan-data -- trading_bot.db web/data/piyasa_tarama_son.json 2>/dev/null || true
 
-      - name: Run Full Market Scan
+      - name: Run Full Market Scan (with automatic 1x retry)
         env:
           STOCK_OUTCOME_TRACKING: '1'
         run: |
-          python web/scripts/piyasa_tarama_job.py
+          if ! python web/scripts/piyasa_tarama_job.py; then
+            echo "⚠️ İlk deneme başarısız; 25 saniye sonra otomatik tekrar deneniyor..."
+            sleep 25
+            python web/scripts/piyasa_tarama_job.py
+          fi
 
       - name: Publish scan & persistent DB to scan-data branch (main dalini kirletmeden)
         run: |
@@ -57,3 +61,24 @@ jobs:
           if [ -f trading_bot.db ]; then git add -f trading_bot.db; fi
           git commit -m "Update market scan $(date -u +%Y-%m-%dT%H:%MZ) [skip ci]"
           git push origin scan-data --force
+
+      - name: Notify Telegram on Scan Failure
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python - << 'PY'
+          import os, requests
+          tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
+          cid = os.getenv("TELEGRAM_CHAT_ID", "")
+          run_url = os.getenv("RUN_URL", "")
+          if tok and cid:
+              msg = (
+                  "🚨 [StockPredictionPro — OTOMASYON ARIZASI]\n"
+                  "Otomatik Piyasa Taraması (piyasa_taramasi.yml) başarısız oldu!\n"
+                  f"Log: {run_url}"
+              )
+              requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": cid, "text": msg}, timeout=10)
+          PY

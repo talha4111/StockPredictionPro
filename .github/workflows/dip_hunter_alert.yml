@@ -24,7 +24,7 @@ jobs:
 
       - name: Install Minimal Dependencies
         run: |
-          pip install --quiet yfinance pandas numpy requests scikit-learn
+          pip install --quiet yfinance pandas numpy requests scikit-learn scipy lxml curl_cffi
 
       - name: Restore Alert State from alert-state branch
         run: |
@@ -48,3 +48,24 @@ jobs:
             for f in web/data/dip_alert_state.json web/data/signal_journal.json; do [ -f "$f" ] && git add -f "$f"; done
             git diff --staged --quiet || (git commit -m "Update dip alert state [skip ci]" && git push origin alert-state --force)
           fi
+
+      - name: Notify Telegram on Dip Hunter Failure
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python - << 'PY'
+          import os, requests
+          tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
+          cid = os.getenv("TELEGRAM_CHAT_ID", "")
+          run_url = os.getenv("RUN_URL", "")
+          if tok and cid:
+              msg = (
+                  "🚨 [StockPredictionPro — OTOMASYON ARIZASI]\n"
+                  "Alım & Satış Avcısı Telegram tarayıcısı (dip_hunter_alert.yml) başarısız oldu!\n"
+                  f"Log: {run_url}"
+              )
+              requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": cid, "text": msg}, timeout=10)
+          PY

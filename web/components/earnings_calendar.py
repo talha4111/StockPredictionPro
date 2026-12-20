@@ -54,20 +54,23 @@ def _is_us_ticker(symbol: str) -> bool:
 
 
 def _http_get_json(url: str, timeout: float = 6.0) -> dict[str, Any] | None:
-    """curl_cffi varsa Chrome parmak iziyle, yoksa standart requests ile JSON çeker."""
-    try:
-        from curl_cffi import requests as cf_requests
-        r = cf_requests.get(url, headers=_NASDAQ_HEADERS, impersonate="chrome124", timeout=timeout)
-        if r.status_code == 200:
-            return r.json()
-    except Exception:
-        pass
-    try:
-        r = requests.get(url, headers=_NASDAQ_HEADERS, timeout=timeout)
-        if r.status_code == 200:
-            return r.json()
-    except Exception:
-        pass
+    """curl_cffi varsa Chrome parmak iziyle, yoksa standart requests ile 1 retry yaparak JSON çeker."""
+    for attempt in range(2):
+        try:
+            from curl_cffi import requests as cf_requests
+            r = cf_requests.get(url, headers=_NASDAQ_HEADERS, impersonate="chrome124", timeout=timeout)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            pass
+        try:
+            r = requests.get(url, headers=_NASDAQ_HEADERS, timeout=timeout)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            pass
+        if attempt == 0:
+            time.sleep(0.5)
     return None
 
 
@@ -255,6 +258,11 @@ def get_upcoming_earnings(symbol: str, tk: Any = None, max_days: int = 120) -> d
         nq_map, ok_days = _get_nasdaq_upcoming_map(horizon_days=15)
         if sym in nq_map:
             nq_d = datetime.strptime(nq_map[sym], "%Y-%m-%d").date()
+            try:
+                from web.components.system_health import record_health_event
+                record_health_event("earnings_calendar", "DEGRADED", "yfinance yerine Nasdaq yedeği kullanıldı", source="nasdaq_calendar", symbol=sym)
+            except Exception:
+                pass
             res = {
                 "symbol": sym,
                 "days_to_earnings": int((nq_d - today_d).days),
@@ -295,7 +303,18 @@ def get_upcoming_earnings(symbol: str, tk: Any = None, max_days: int = 120) -> d
             _UPCOMING_CACHE[sym] = (now_ts, res)
         return dict(res)
 
-    # 4. Hiçbir kaynak doğrulanamadı — kısa süreli cache (5 dk) ve dürüst UNVERIFIED bayrağı
+    # 4. Hiçbir kaynak doğrulanamadı — dürüst UNVERIFIED bayrağı + kara kutu kaydı
+    try:
+        from web.components.system_health import record_health_event
+        record_health_event(
+            "earnings_calendar",
+            "UNVERIFIED",
+            "Hiçbir bilanço kaynağı (yfinance / Nasdaq) yanıt vermedi",
+            source="all_failed",
+            symbol=sym,
+        )
+    except Exception:
+        pass
     res = {
         "symbol": sym,
         "days_to_earnings": None,

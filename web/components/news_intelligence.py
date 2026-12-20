@@ -156,6 +156,7 @@ _STATUS_META = {
     "BASKI": ("🟠 Olumsuz Haber Baskısı", "#ff9100"),
     "POZITIF": ("🟢 Olumlu Haber Akışı", "#00c853"),
     "TEMIZ": ("⚪ Haber Akışı Temiz", "#8b9bb4"),
+    "DOGRULANAMADI": ("⚠️ Haber Akışı Doğrulanamadı", "#ffa726"),
 }
 
 
@@ -189,9 +190,10 @@ def _strip_source_suffix(raw_title: str, source_name: str) -> str:
     return title
 
 
-@_cache_data(ttl=900, show_spinner=False)
-def fetch_news_headlines(symbol: str, days: int = 7) -> list[dict]:
-    """Google News RSS üzerinden hisseye ait son haber başlıklarını çeker."""
+def _fetch_news_headlines_with_status(symbol: str, days: int = 7) -> tuple[list[dict], bool, str]:
+    """Google News RSS başlıklarını ve (ok, err_msg) doğrulama durumunu döndürür (1 retry dahil)."""
+    import time as _time
+
     sym = symbol.strip().upper()
     is_bist = sym.endswith(".IS")
     base = sym.replace(".IS", "")
@@ -205,74 +207,92 @@ def fetch_news_headlines(symbol: str, days: int = 7) -> list[dict]:
         q = f'"{alias}" stock when:{days}d'
         params = {"q": q, "hl": "en-US", "gl": "US", "ceid": "US:en"}
 
-    try:
-        resp = requests.get(
-            "https://news.google.com/rss/search",
-            params=params,
-            timeout=8,
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        if resp.status_code != 200:
-            return []
-        root = ET.fromstring(resp.content)
-        now_utc = datetime.now(timezone.utc)
-        seen_titles: set[str] = set()
-        items: list[dict] = []
+    last_err = ""
+    for attempt in range(2):
+        try:
+            resp = requests.get(
+                "https://news.google.com/rss/search",
+                params=params,
+                timeout=8,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            if resp.status_code != 200:
+                last_err = f"Google News RSS HTTP {resp.status_code}"
+                if attempt == 0:
+                    _time.sleep(0.5)
+                    continue
+                return [], False, last_err
 
-        for item in root.findall(".//item"):
-            raw_t = item.findtext("title") or ""
-            src_el = item.find("source")
-            source_name = (src_el.text or "").strip() if src_el is not None else ""
-            title = _strip_source_suffix(raw_t, source_name)
-            if not title:
-                continue
+            root = ET.fromstring(resp.content)
+            now_utc = datetime.now(timezone.utc)
+            seen_titles: set[str] = set()
+            items: list[dict] = []
 
-            low_key = title.lower()
-            if low_key in seen_titles:
-                continue
-            seen_titles.add(low_key)
+            for item in root.findall(".//item"):
+                raw_t = item.findtext("title") or ""
+                src_el = item.find("source")
+                source_name = (src_el.text or "").strip() if src_el is not None else ""
+                title = _strip_source_suffix(raw_t, source_name)
+                if not title:
+                    continue
 
-            link = (item.findtext("link") or "").strip()
-            pub_raw = (item.findtext("pubDate") or "").strip()
-            try:
-                pub_dt = parsedate_to_datetime(pub_raw)
-                if pub_dt.tzinfo is None:
-                    pub_dt = pub_dt.replace(tzinfo=timezone.utc)
-                else:
-                    pub_dt = pub_dt.astimezone(timezone.utc)
-            except Exception:
-                pub_dt = now_utc
+                low_key = title.lower()
+                if low_key in seen_titles:
+                    continue
+                seen_titles.add(low_key)
 
-            age_days = max(0.0, (now_utc - pub_dt).total_seconds() / 86400.0)
-            if age_days > float(days) + 0.5:
-                continue
+                link = (item.findtext("link") or "").strip()
+                pub_raw = (item.findtext("pubDate") or "").strip()
+                try:
+                    pub_dt = parsedate_to_datetime(pub_raw)
+                    if pub_dt.tzinfo is None:
+                        pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+                    else:
+                        pub_dt = pub_dt.astimezone(timezone.utc)
+                except Exception:
+                    pub_dt = now_utc
 
-            items.append({
-                "title": title,
-                "source": source_name or "Google News",
-                "link": link,
-                "published": pub_dt,
-                "date_str": pub_dt.strftime("%Y-%m-%d"),
-                "age_days": round(age_days, 2),
-            })
+                age_days = max(0.0, (now_utc - pub_dt).total_seconds() / 86400.0)
+                if age_days > float(days) + 0.5:
+                    continue
 
-        items.sort(key=lambda x: x["published"], reverse=True)
-        return items[:40]
-    except Exception:
-        return []
+                items.append({
+                    "title": title,
+                    "source": source_name or "Google News",
+                    "link": link,
+                    "published": pub_dt,
+                    "date_str": pub_dt.strftime("%Y-%m-%d"),
+                    "age_days": round(age_days, 2),
+                })
+
+            items.sort(key=lambda x: x["published"], reverse=True)
+            return items[:40], True, ""
+        except Exception as exc:
+            last_err = f"{type(exc).__name__}: {str(exc)[:120]}"
+            if attempt == 0:
+                _time.sleep(0.5)
+    return [], False, last_err
 
 
-@_cache_data(ttl=1800, show_spinner=False)
-def fetch_analyst_actions(symbol: str, days: int = 10) -> list[dict]:
-    """yfinance üzerinden son analist not ve hedef fiyat değişikliklerini çeker."""
+@_cache_data(ttl=900, show_spinner=False)
+def fetch_news_headlines(symbol: str, days: int = 7) -> list[dict]:
+    """Google News RSS üzerinden hisseye ait son haber başlıklarını çeker."""
+    items, _, _ = _fetch_news_headlines_with_status(symbol, days=days)
+    return items
+
+
+def _fetch_analyst_actions_with_status(symbol: str, days: int = 10) -> tuple[list[dict], bool, str]:
+    """Analist not/hedef fiyat değişikliklerini ve (ok, err_msg) doğrulama durumunu döndürür."""
     sym = symbol.strip().upper()
     if sym.endswith(".IS"):
-        return []
+        return [], False, "BIST analist verisi yok"
 
     try:
         ud = yf.Ticker(sym).upgrades_downgrades
-        if ud is None or ud.empty:
-            return []
+        if ud is None:
+            return [], False, "upgrades_downgrades None"
+        if ud.empty:
+            return [], True, ""
 
         now_utc = datetime.now(timezone.utc)
         actions: list[dict] = []
@@ -314,7 +334,6 @@ def fetch_analyst_actions(symbol: str, days: int = 10) -> list[dict]:
                     "date_str": dt.strftime("%Y-%m-%d"),
                 })
             elif pt_act == "Lowers" and prior_pt_f > 0 and curr_pt_f > 0:
-                # Hisse bölünmesi (örn. 4:1, 8:1, 10:1 split) kaynaklı sahte %75+ düşüş artefaktlarını ele
                 if prior_pt_f >= curr_pt_f * 3.5:
                     continue
                 cut_pct = ((prior_pt_f - curr_pt_f) / prior_pt_f) * 100.0
@@ -354,9 +373,16 @@ def fetch_analyst_actions(symbol: str, days: int = 10) -> list[dict]:
                     "date_str": dt.strftime("%Y-%m-%d"),
                 })
 
-        return actions
-    except Exception:
-        return []
+        return actions, True, ""
+    except Exception as exc:
+        return [], False, f"{type(exc).__name__}: {str(exc)[:120]}"
+
+
+@_cache_data(ttl=1800, show_spinner=False)
+def fetch_analyst_actions(symbol: str, days: int = 10) -> list[dict]:
+    """yfinance üzerinden son analist not ve hedef fiyat değişikliklerini çeker."""
+    actions, _, _ = _fetch_analyst_actions_with_status(symbol, days=days)
+    return actions
 
 
 _BENIGN_REGEXES: list[str] = [
@@ -739,16 +765,17 @@ def _recency_multiplier(age_days: float) -> float:
 
 
 def get_news_intelligence(symbol: str, df_daily: pd.DataFrame | None = None) -> dict[str, Any]:
-    """Hissenin son haber, analist notu ve olay şoku istihbaratını tek pakette toplar."""
+    """Hissenin son haber, analist notu ve olay şoku istihbaratını tek pakette toplar (Fail-Closed)."""
     sym = symbol.strip().upper()
     fallback: dict[str, Any] = {
         "symbol": sym,
-        "status": "TEMIZ",
-        "status_label": _STATUS_META["TEMIZ"][0],
-        "status_color": _STATUS_META["TEMIZ"][1],
+        "status": "DOGRULANAMADI",
+        "status_label": _STATUS_META["DOGRULANAMADI"][0],
+        "status_color": _STATUS_META["DOGRULANAMADI"][1],
         "score": 0,
         "veto_active": False,
         "absorbed": False,
+        "news_verified": False,
         "post_shock_low": None,
         "shock_date": None,
         "red_events": [],
@@ -760,9 +787,36 @@ def get_news_intelligence(symbol: str, df_daily: pd.DataFrame | None = None) -> 
     }
 
     try:
-        raw_headlines = fetch_news_headlines(sym, days=7)
-        analyst_actions = fetch_analyst_actions(sym, days=10)
-        fetched_ok = bool(raw_headlines or analyst_actions)
+        raw_headlines, rss_ok, rss_err = _fetch_news_headlines_with_status(sym, days=7)
+        analyst_actions, analyst_ok, analyst_err = _fetch_analyst_actions_with_status(sym, days=10)
+        news_verified = bool(rss_ok or (not sym.endswith(".IS") and analyst_ok))
+        fetched_ok = bool(raw_headlines or analyst_actions or news_verified)
+
+        if not news_verified:
+            try:
+                from web.components.system_health import record_health_event
+                record_health_event(
+                    "news_intelligence",
+                    "UNVERIFIED",
+                    rss_err or analyst_err or "Haber kaynakları yanıt vermedi",
+                    source="google_news_rss",
+                    symbol=sym,
+                )
+            except Exception:
+                pass
+            return fallback
+
+        try:
+            from web.components.system_health import record_health_event
+            record_health_event(
+                "news_intelligence",
+                "OK" if rss_ok else "DEGRADED",
+                "Haber ve analist akışı doğrulandı" if rss_ok else f"RSS kapalı, yalnızca analist verisi ({rss_err})",
+                source="google_news_rss+yf" if (rss_ok and analyst_ok) else ("google_news_rss" if rss_ok else "yf_analysts"),
+                symbol=sym,
+            )
+        except Exception:
+            pass
 
         weighted_sum = 0.0
         red_events: list[dict[str, Any]] = []
@@ -865,6 +919,7 @@ def get_news_intelligence(symbol: str, df_daily: pd.DataFrame | None = None) -> 
             "score": score,
             "veto_active": veto_active,
             "absorbed": absorbed,
+            "news_verified": news_verified,
             "post_shock_low": absorption["post_shock_low"],
             "shock_date": newest_shock_dt.strftime("%Y-%m-%d") if newest_shock_dt else None,
             "red_events": red_events[:5],
@@ -882,7 +937,12 @@ def get_news_intelligence(symbol: str, df_daily: pd.DataFrame | None = None) -> 
             "fetched_ok": fetched_ok,
             "updated_at": datetime.now().strftime("%H:%M:%S"),
         }
-    except Exception:
+    except Exception as exc:
+        try:
+            from web.components.system_health import record_health_event
+            record_health_event("news_intelligence", "ERROR", str(exc), source="news_intelligence", error=exc, symbol=sym)
+        except Exception:
+            pass
         return fallback
 
 
