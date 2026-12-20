@@ -1,9 +1,9 @@
 {
-  "son_guncelleme": "2026-12-13T21:00:43.844883",
+  "son_guncelleme": "2026-12-20T21:50:26.846166",
   "lider": "Challenger (m00_r15)",
-  "vix": 23.25,
-  "baseline_return": 0.03293696442421384,
-  "challenger_return": 0.04154403868216725,
+  "vix": 17.389999389648438,
+  "baseline_return": 0.03293695726817091,
+  "challenger_return": 0.041544038612335216,
   "status": "COLLECTING_GENUINELY_NEW_DATA",
   "mature_cohorts": 1,
   "required_cohorts": 3
