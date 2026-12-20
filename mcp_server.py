@@ -230,11 +230,14 @@ def _handle_earnings_catalyst(args: dict[str, Any]) -> dict[str, Any]:
     intel = collect_symbol_intelligence(sym)
     earn = intel.get("earnings") or {}
     days = earn.get("days_to_earnings")
+    verified = earn.get("earnings_verified")
 
     if days is not None and days <= 7:
         guardrail = "BLOCK_NEW_FULL_SIZE — Earnings within 7 days (binary event risk)"
     elif days is not None and days <= 21:
         guardrail = "CAUTION_HALF_SIZE — Earnings within 21 days (check sell-the-news rate)"
+    elif days is None and verified is False:
+        guardrail = "UNVERIFIED_EARNINGS_DATA — Could not verify upcoming earnings date; check manually before sizing"
     else:
         guardrail = "SAFE_WINDOW — No immediate earnings event trap"
 
@@ -243,6 +246,8 @@ def _handle_earnings_catalyst(args: dict[str, Any]) -> dict[str, Any]:
         "guardrail_status": guardrail,
         "next_earnings_date": earn.get("next_earnings_date"),
         "days_to_earnings": days,
+        "earnings_verified": verified,
+        "earnings_source": earn.get("earnings_source"),
         "pre_earnings_runup_15d_pct": earn.get("pre_earnings_runup_15d_pct"),
         "priced_in_warning": earn.get("priced_in_warning"),
         "avg_abs_1d_move_pct": earn.get("avg_abs_1d_move_pct"),

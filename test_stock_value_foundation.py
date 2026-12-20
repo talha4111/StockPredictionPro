@@ -171,7 +171,9 @@ class StockValueFoundationTests(unittest.TestCase):
         self.assertEqual(engine.gunluk_veri_taze_mi(stale, now=now), (False, '2026-07-10'))
 
     def test_macro_failure_does_not_create_neutral_fallback(self):
-        with patch.object(engine.yf, 'Ticker', side_effect=RuntimeError('offline')):
+        with patch.object(engine.yf, 'Ticker', side_effect=RuntimeError('offline')), \
+             patch.object(engine, '_vix_cboe_csv_oku', side_effect=RuntimeError('offline')), \
+             patch.object(engine, '_yahoo_v8_chart_df', side_effect=RuntimeError('offline')):
             self.assertIsNone(engine.vix_oku())
             self.assertIsNone(engine.spy_12ay_getiri())
 

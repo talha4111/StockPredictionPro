@@ -207,6 +207,8 @@ def analyze_earnings_catalyst(symbol: str) -> dict:
         "symbol": symbol,
         "next_earnings_date": None,
         "days_to_earnings": None,
+        "earnings_verified": False,
+        "earnings_source": "unverified",
         "pre_earnings_runup_15d_pct": 0.0,
         "priced_in_warning": False,
         "history_rows": [],
@@ -217,6 +219,11 @@ def analyze_earnings_catalyst(symbol: str) -> dict:
         "summary_text": "Bu hisse için geçmiş bilanço tepki verisi bulunamadı.",
     }
     try:
+        from web.components.earnings_calendar import (
+            get_historical_earnings_surprises,
+            get_upcoming_earnings,
+        )
+
         tk = yf.Ticker(symbol)
         hist = tk.history(period="2y", interval="1d")
         if hist is None or len(hist) < 40:
@@ -228,46 +235,12 @@ def analyze_earnings_catalyst(symbol: str) -> dict:
             p_15d = float(close_s.iloc[-16])
             out["pre_earnings_runup_15d_pct"] = round(((cur_p / p_15d) - 1.0) * 100.0, 1)
 
-        # Geçmiş ve gelecek bilanço tarihleri (yfinance earnings_dates yedeklemesi dahil)
-        ed_df = getattr(tk, "earnings_dates", None)
-        ed_clean = None
-        today_d = datetime.now().date()
-        if ed_df is not None and not ed_df.empty:
-            idx_raw = pd.to_datetime(ed_df.index)
-            if getattr(idx_raw, "tz", None) is not None:
-                idx_dates = idx_raw.tz_convert("America/New_York").tz_localize(None).normalize()
-            else:
-                idx_dates = idx_raw.normalize()
-            ed_clean = ed_df.copy()
-            ed_clean.index = idx_dates
-
-        # Gelecek bilanço tarihi: Önce calendar, boşsa earnings_dates tablosundan yakala
-        try:
-            cal = tk.calendar
-            edates = None
-            if isinstance(cal, dict):
-                edates = cal.get("Earnings Date") or cal.get("Earnings High")
-            elif isinstance(cal, pd.DataFrame) and "Earnings Date" in cal.index:
-                edates = cal.loc["Earnings Date"].values
-            if edates:
-                first_dt = edates[0] if isinstance(edates, (list, tuple, np.ndarray)) else edates
-                target_d = first_dt.date() if hasattr(first_dt, "date") else pd.to_datetime(str(first_dt)).date()
-                diff = (target_d - today_d).days
-                if -1 <= diff <= 120:
-                    out["days_to_earnings"] = int(diff)
-                    out["next_earnings_date"] = target_d.strftime("%d.%m.%Y")
-        except Exception:
-            pass
-
-        if out["days_to_earnings"] is None and ed_clean is not None and not ed_clean.empty:
-            try:
-                fut_dates = [ts.date() for ts in ed_clean.index if -1 <= (ts.date() - today_d).days <= 120]
-                if fut_dates:
-                    nearest_d = min(fut_dates, key=lambda d: (d - today_d).days)
-                    out["days_to_earnings"] = int((nearest_d - today_d).days)
-                    out["next_earnings_date"] = nearest_d.strftime("%d.%m.%Y")
-            except Exception:
-                pass
+        # Çok kaynaklı yaklaşan bilanço tarihi (yfinance -> Nasdaq Calendar)
+        upcoming = get_upcoming_earnings(symbol, tk=tk, max_days=120)
+        out["days_to_earnings"] = upcoming.get("days_to_earnings")
+        out["next_earnings_date"] = upcoming.get("next_earnings_date")
+        out["earnings_verified"] = bool(upcoming.get("verified", False))
+        out["earnings_source"] = str(upcoming.get("source") or "unverified")
 
         # Eğer bilançoya 14 günden az kaldıysa ve hisse son 15 günde +%10'dan fazla yükseldiyse
         if (
@@ -277,11 +250,15 @@ def analyze_earnings_catalyst(symbol: str) -> dict:
         ):
             out["priced_in_warning"] = True
 
-        if ed_clean is None or ed_clean.empty:
+        # Geçmiş bilanço sürprizleri (yfinance -> Nasdaq Earnings Surprise API)
+        surprise_records, _surp_src = get_historical_earnings_surprises(symbol, tk=tk, limit=8)
+        if not surprise_records:
+            if not out["earnings_verified"] and out["days_to_earnings"] is None:
+                out["summary_text"] = (
+                    "⚠️ Bilanço takvimi ve geçmiş sürpriz verisi şu an doğrulanamadı "
+                    "(kaynak erişim hatası) — işlem öncesi tarihi manuel kontrol edin."
+                )
             return out
-
-        today_ts = pd.Timestamp(today_d)
-        past_ed = ed_clean[ed_clean.index < today_ts].sort_index(ascending=False).head(8)
 
         hist_idx = pd.to_datetime(hist.index).tz_localize(None)
         closes = hist["Close"].values
@@ -291,7 +268,8 @@ def analyze_earnings_catalyst(symbol: str) -> dict:
         drop_cnt = 0
         sell_news_cnt = 0
 
-        for dt_idx, erow in past_ed.iterrows():
+        for rec in surprise_records:
+            dt_idx = pd.Timestamp(rec["date"]).normalize()
             # Bilanço gününe en yakın işlem gününü bul
             pos_arr = np.searchsorted(hist_idx, dt_idx)
             if pos_arr <= 0 or pos_arr >= len(closes) - 2:
@@ -306,11 +284,11 @@ def analyze_earnings_catalyst(symbol: str) -> dict:
             end_5d = min(pos_arr + 5, len(closes) - 1)
             move_5d = (closes[end_5d] / closes[pos_arr - 1] - 1.0) * 100.0
 
-            est_eps = erow.get("EPS Estimate")
-            rep_eps = erow.get("Reported EPS")
-            surp_pct = erow.get("Surprise(%)")
+            est_eps = rec.get("eps_estimate")
+            rep_eps = rec.get("reported_eps")
+            surp_pct = rec.get("surprise_pct")
 
-            beat_est = bool(pd.notna(surp_pct) and float(surp_pct) > 0)
+            beat_est = bool(surp_pct is not None and float(surp_pct) > 0)
             if move_1d < 0:
                 drop_cnt += 1
                 if beat_est:
@@ -320,9 +298,9 @@ def analyze_earnings_catalyst(symbol: str) -> dict:
 
             rows.append({
                 "Bilanço Tarihi": dt_idx.strftime("%d.%m.%Y"),
-                "EPS Beklenti": f"${float(est_eps):.2f}" if pd.notna(est_eps) else "—",
-                "Açıklanan EPS": f"${float(rep_eps):.2f}" if pd.notna(rep_eps) else "—",
-                "Sürpriz (%)": f"%{float(surp_pct):+.1f}" if pd.notna(surp_pct) else "—",
+                "EPS Beklenti": f"${float(est_eps):.2f}" if est_eps is not None else "—",
+                "Açıklanan EPS": f"${float(rep_eps):.2f}" if rep_eps is not None else "—",
+                "Sürpriz (%)": f"%{float(surp_pct):+.1f}" if surp_pct is not None else "—",
                 "Ertesi Gün Tepkisi": f"%{move_1d:+.1f} {'🟢' if move_1d >= 0 else '🔴'}",
                 "5 Günlük Sonuç": f"%{move_5d:+.1f}",
                 "_move_1d": move_1d,

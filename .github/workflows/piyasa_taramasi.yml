@@ -28,12 +28,12 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          pip install --quiet yfinance pandas numpy scipy requests scikit-learn matplotlib
+          pip install --quiet yfinance pandas numpy scipy requests scikit-learn matplotlib lxml curl_cffi
 
       - name: Restore Persistent Scan DB from scan-data branch (if available)
         run: |
           git fetch origin scan-data:scan-data 2>/dev/null || true
-          git checkout scan-data -- trading_bot.db 2>/dev/null || true
+          git checkout scan-data -- trading_bot.db web/data/piyasa_tarama_son.json 2>/dev/null || true
 
       - name: Run Full Market Scan
         env:
@@ -47,6 +47,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           cp web/data/piyasa_tarama_son.json /tmp/piyasa_tarama_son.json
           if [ -f trading_bot.db ]; then cp trading_bot.db /tmp/trading_bot.db; fi
+          git branch -D scan-data 2>/dev/null || true
           git checkout --orphan scan-data
           git rm -rf --quiet . || true
           mkdir -p web/data

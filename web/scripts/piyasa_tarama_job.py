@@ -22,6 +22,11 @@ OUT_PATH = os.path.join(PROJECT_ROOT, "web", "data", "piyasa_tarama_son.json")
 def export_latest_scan(db_path: str = DB_PATH, out_path: str = OUT_PATH) -> int:
     """DB'deki en son as_of_date taramasını (paper shadow hariç) ve özet metrikleri JSON'a yazar."""
     conn = sqlite3.connect(db_path)
+    try:
+        from stock_value_engine import _hisse_veritabani_hazirla
+        _hisse_veritabani_hazirla(conn)
+    except Exception:
+        pass
     conn.row_factory = sqlite3.Row
     last_date = conn.execute(
         "SELECT MAX(as_of_date) FROM hisse_sinyalleri WHERE model_role IS NULL"
@@ -117,4 +122,16 @@ if __name__ == "__main__":
     n = export_latest_scan()
     print(f"JSON'a yazılan hisse sayısı: {n} → {OUT_PATH}")
     if n == 0:
-        sys.exit(1)
+        # Mevcut geçerli bir JSON varsa eski taramayı koruyarak sessiz çöküşü önle
+        has_valid_existing = False
+        if os.path.exists(OUT_PATH):
+            try:
+                with open(OUT_PATH, "r", encoding="utf-8") as f:
+                    existing = json.load(f)
+                has_valid_existing = bool(existing.get("count", 0) > 0 and existing.get("rows"))
+            except Exception:
+                has_valid_existing = False
+        if has_valid_existing:
+            print("⚠️ Yeni tarama kaydı üretilemedi; mevcut geçerli piyasa_tarama_son.json korunuyor.")
+        else:
+            sys.exit(1)

@@ -231,8 +231,24 @@ def analyze_stock_dip(
         recent_swing_low = float(low_s.tail(20).min())
         drop_from_peak_pct = ((current_price / recent_peak) - 1.0) * 100.0
 
+        # Anchored VWAP (son 35 işlem gününün en düşük barından itibaren hacim ağırlıklı ortalama)
+        avwap_support = None
+        try:
+            tail35 = df_daily.tail(35)
+            anchor_pos = int(np.argmin(tail35["Low"].values))
+            anchor_slice = tail35.iloc[anchor_pos:]
+            if len(anchor_slice) >= 2:
+                tp = (anchor_slice["High"] + anchor_slice["Low"] + anchor_slice["Close"]) / 3.0
+                vol_sum = float(anchor_slice["Volume"].sum())
+                if vol_sum > 0:
+                    cand_avwap = float((tp * anchor_slice["Volume"]).sum() / vol_sum)
+                    if np.isfinite(cand_avwap) and sma200 * 0.90 <= cand_avwap <= recent_peak * 0.98:
+                        avwap_support = round(cand_avwap, 2)
+        except Exception:
+            avwap_support = None
+
         # ── AKILLI ALIM BÖLGELERİ (KADEME 1, KADEME 2, İPTAL SINIRI, KÂR HEDEFİ) ──
-        # Fibonacci geri çekilme seviyeleri + hareketli ortalamalar + son dip harmanı
+        # Fibonacci geri çekilme seviyeleri + hareketli ortalamalar + Anchored VWAP harmanı
         swing_range = max(recent_peak - recent_swing_low, atr * 2.5)
         fib_382 = recent_peak - swing_range * 0.382
         fib_50 = recent_peak - swing_range * 0.50
@@ -256,8 +272,11 @@ def analyze_stock_dip(
             zone1_high = round(zone1_center + band_half, 2)
             zone2_center = min(recent_swing_low * 0.99, zone1_low - atr * 0.70)
         else:
-            # Hisse henüz tepelere yakınsa: İlk güçlü destek (SMA50 / Fib 0.382 / Fib 0.50) 1. alım yeridir
-            upper_supports = sorted([sma50, fib_382, fib_50, fib_618])
+            # Hisse henüz tepelere yakınsa: İlk güçlü destek (SMA50 / AVWAP / Fib) 1. alım yeridir
+            support_candidates = [sma50, fib_382, fib_50, fib_618]
+            if avwap_support is not None:
+                support_candidates.append(avwap_support)
+            upper_supports = sorted(support_candidates)
             below_or_near = [c for c in upper_supports if c <= current_price * 1.03]
             if below_or_near:
                 zone1_center = max(below_or_near)
@@ -274,17 +293,24 @@ def analyze_stock_dip(
         zone2_low = round(zone2_center - band_half * 0.85, 2)
         zone2_high = round(zone2_center + band_half * 0.85, 2)
 
-        # Kaçış / İptal Sınırı (Son 20 günlük gerçek dibin anlamlı altı)
-        stop_level = round(min(zone2_low - atr * 0.5, recent_swing_low * 0.965), 2)
+        # Kademeye Uyumlu Stop Mimarisi:
+        # 1) catastrophic_stop: 2. Kademe altındaki ana iptal sınırı (ralli öncesi aşırı uzak dipleri kırp)
+        bounded_swing_floor = max(recent_swing_low * 0.965, zone2_low - atr * 1.5)
+        catastrophic_stop = round(min(zone2_low - atr * 0.55, bounded_swing_floor), 2)
+        stop_level = catastrophic_stop
+        # 2) tier1_stop: 1. Kademe swing girişi için yapısal stop (cebirsel R/R kilitlenmesini çözer)
+        tier1_stop = round(max(zone1_low - atr * 0.95, catastrophic_stop), 2)
 
-        # Kâr Alma Hedefleri (15G gerçekçi tepki hedefi + ana zirve hedefi)
-        near_res = sma20 if sma20 > current_price * 1.03 else (current_price + atr * 1.8)
-        target1 = round(
-            max(current_price * 1.05, min(max(current_price + atr * 1.8, near_res), current_price + atr * 2.6)),
-            2,
-        )
-        target2 = round(max(target1 + atr * 1.5, sma20, min(recent_peak * 0.95, current_price + atr * 5.0)), 2)
+        # Kâr Alma Hedefleri (yapısal direnç + gerçekçi ATR bandı)
+        near_res = sma20 if sma20 > current_price * 1.03 else (current_price + atr * 2.3)
+        structural_t1 = max(current_price + atr * 2.3, near_res, recent_peak * 0.92)
+        target1 = round(max(current_price * 1.05, min(structural_t1, current_price + atr * 3.8)), 2)
+        target2 = round(max(target1 + atr * 1.5, sma20, min(recent_peak * 0.98, current_price + atr * 5.5)), 2)
         upside_pct = round(((target1 / current_price) - 1.0) * 100.0, 1)
+
+        # Aktif kademe ve stop seçimi
+        active_tier = 2 if current_price <= (zone1_low + zone2_high) / 2.0 else 1
+        active_stop = tier1_stop if active_tier == 1 else catastrophic_stop
 
         # ── GÜN İÇİ (15 DK) VE GÜNLÜK DÖNÜŞ ONAYLARI ──
         # 1. Fiyat Ucuzluk Bölgesinde mi? (Gerçekten Kademe 1 veya Kademe 2 kutusunun içinde ya da altında olmalı)
@@ -342,13 +368,16 @@ def analyze_stock_dip(
         )
 
         # 4. Yapay Zeka (Üçlü Bariyer: Hedef vs Stop) 15 Günlük Olasılık Motoru & Ek Kilitler
-        days_to_earnings, _ = _get_days_to_earnings(tk)
+        earnings_info = _get_earnings_info(symbol, tk)
+        days_to_earnings = earnings_info.get("days_to_earnings")
+        earnings_verified = bool(earnings_info.get("verified", False))
+        earnings_source = str(earnings_info.get("source") or "unverified")
         try:
             from web.components.stock_ai_predictor import predict_stock_triple_barrier
             ai_pred = predict_stock_triple_barrier(
                 symbol=symbol,
                 target_price=target1,
-                stop_price=stop_level,
+                stop_price=active_stop,
                 days_to_earnings=days_to_earnings,
                 df_daily=df_daily,
             )
@@ -374,7 +403,11 @@ def analyze_stock_dip(
             and current_price > prev_close
             and (current_price >= float(high_s.iloc[-2]) or close_pos >= 0.6)
         )
-        rr_ratio = round((target1 - current_price) / max(current_price - stop_level, 1e-6), 2)
+        rr_ratio = (
+            round((target1 - current_price) / max(current_price - active_stop, 1e-6), 2)
+            if current_price > active_stop
+            else 0.0
+        )
         crisis = (regime_code == "KRIZ_YUKSEK_RISK") or vix_value >= 25.0
         market_calm = vix_value < 25.0
         ai_ok = ai_win_prob >= 58
@@ -483,7 +516,7 @@ def analyze_stock_dip(
             {
                 "kriter": "Ödül/Risk oranı en az 1.5",
                 "ok": bool(rr_ratio >= 1.5),
-                "detay": f"Oran: {rr_ratio:.2f}R",
+                "detay": f"Oran: {rr_ratio:.2f}R (Hedef ${target1:.2f} / Kademe {active_tier} Stop ${active_stop:.2f})",
             },
         ]
         passed_count = sum(1 for item in checklist if item["ok"])
@@ -578,6 +611,11 @@ def analyze_stock_dip(
             "zone2_low": zone2_low,
             "zone2_high": zone2_high,
             "stop_level": stop_level,
+            "tier1_stop": tier1_stop,
+            "catastrophic_stop": catastrophic_stop,
+            "active_stop": active_stop,
+            "active_tier": active_tier,
+            "avwap_support": avwap_support,
             "target1": target1,
             "target2": target2,
             "upside_pct": upside_pct,
@@ -602,14 +640,42 @@ def analyze_stock_dip(
             "legacy_buy": legacy_buy,
             "new_low_recent": new_low_recent,
             "days_to_earnings": days_to_earnings,
+            "earnings_verified": earnings_verified,
+            "earnings_source": earnings_source,
             "updated_at": datetime.now().strftime("%H:%M:%S"),
         }
     except Exception:
         return None
 
 
-def _get_days_to_earnings(tk: yf.Ticker) -> tuple[int | None, str | None]:
+def _get_earnings_info(symbol: str | None, tk: yf.Ticker) -> dict:
+    """Çok kaynaklı bilanço doğrulama sarmalayıcısı (yfinance -> Nasdaq)."""
+    if symbol:
+        try:
+            from web.components.earnings_calendar import get_upcoming_earnings
+            return get_upcoming_earnings(symbol, tk=tk, max_days=120)
+        except Exception:
+            pass
+    days, date_str = _get_days_to_earnings(tk)
+    return {
+        "symbol": symbol or "",
+        "days_to_earnings": days,
+        "next_earnings_date": date_str,
+        "verified": days is not None,
+        "source": "yfinance_fallback" if days is not None else "unverified",
+        "status": "FOUND" if days is not None else "UNVERIFIED",
+    }
+
+
+def _get_days_to_earnings(tk: yf.Ticker, symbol: str | None = None) -> tuple[int | None, str | None]:
     """Hissenin bir sonraki bilanço (karne) gününe kaç gün kaldığını bulur."""
+    if symbol:
+        try:
+            from web.components.earnings_calendar import get_upcoming_earnings
+            info = get_upcoming_earnings(symbol, tk=tk, max_days=120)
+            return info.get("days_to_earnings"), info.get("next_earnings_date")
+        except Exception:
+            pass
     today_d = datetime.now().date()
     try:
         cal = tk.calendar
@@ -701,6 +767,27 @@ def analyze_stock_exit(symbol: str, user_pos: dict | None = None) -> dict | None
             if (rsi_intra >= 68 or rsi_daily >= 68) and (pullback_from_intra_high >= 1.2 or red_candles >= 2):
                 intra_exhaustion = True
 
+        # ─── CHANDELIER EXIT (22G ZİRVE - 2.5 ATR YUKARI MANDALLI KÂR KALKANI) ───
+        prev_close_s = close_d.shift(1)
+        tr_s = pd.concat(
+            [
+                (high_d - low_d).abs(),
+                (high_d - prev_close_s).abs(),
+                (low_d - prev_close_s).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        atr_series = tr_s.ewm(alpha=1.0 / 14.0, adjust=False, min_periods=5).mean()
+        roll_22_high = high_d.rolling(22, min_periods=5).max()
+        chandelier_series = (roll_22_high - 2.5 * atr_series).dropna()
+        if not chandelier_series.empty:
+            # Son 15 günde yalnızca yukarı hareket eden mandal (ratchet)
+            ch_tail = chandelier_series.tail(15)
+            chandelier_raw = float(ch_tail.cummax().iloc[-1])
+        else:
+            chandelier_raw = recent_35d_high - 2.5 * atr_d
+        chandelier_stop = round(min(chandelier_raw, current_price - 0.75 * atr_d), 2)
+
         # ─── SATIŞ VE KÂR KORUMA SEVİYELERİ ───
         # Eğer hisse ortalamasının (SMA20) altındaysa:
         # 1. Kâr Alma Yeri = İlk güçlü tepki / denge noktası (SMA20 civarı)
@@ -714,13 +801,18 @@ def analyze_stock_exit(symbol: str, user_pos: dict | None = None) -> dict | None
             # Hisse yükseliş trendindeyse:
             take_profit_1 = round(max(sma20 + 1.2 * atr_d, recent_10d_high * 1.01, current_price * 1.03), 2)
             take_profit_2 = round(max(recent_35d_high * 1.02, sma20 + 2.4 * atr_d, take_profit_1 * 1.05), 2)
-            # Yükselişteyken İz Süren Kâr Koruma Çizgisi (Trailing Stop)
-            profit_shield_line = round(max(recent_10d_high - 1.5 * atr_d, sma20 - 0.5 * atr_d), 2)
+            # Yükselişteyken Chandelier Mandallı Kâr Koruma Çizgisi (asla aşağı inmez, fiyatı aşmaz)
+            shield_cand = max(chandelier_stop, sma20 - 0.6 * atr_d)
+            profit_shield_line = round(min(shield_cand, current_price - 0.75 * atr_d), 2)
 
         emergency_floor = round(min(recent_20d_low * 0.985, current_price - 1.5 * atr_d), 2)
 
-        # Bilanço (Karne) Günü Kontrolü
-        days_to_earnings, earnings_date_str = _get_days_to_earnings(tk)
+        # Bilanço (Karne) Günü Kontrolü (Çok kaynaklı)
+        earnings_info = _get_earnings_info(symbol, tk)
+        days_to_earnings = earnings_info.get("days_to_earnings")
+        earnings_date_str = earnings_info.get("next_earnings_date")
+        earnings_verified = bool(earnings_info.get("verified", False))
+        earnings_source = str(earnings_info.get("source") or "unverified")
 
         # ─── KULLANICININ MİDAS (FIFO) POZİSYON RÖNTGENİ ───
         has_position = bool(user_pos and user_pos.get("toplam_adet", 0) > 0)
@@ -766,8 +858,15 @@ def analyze_stock_exit(symbol: str, user_pos: dict | None = None) -> dict | None
                 )
 
         # Durum 2: Şimdi Kâr Al / Zirvede Yorulma Var
-        elif (rsi_daily >= 68 or (rsi_intra >= 73 and (rsi_daily >= 58 or current_price >= sma20 * 0.98))) or (
-            rally_from_20d_low_pct >= 14.0 and (current_price >= recent_35d_high * 0.96 or intra_exhaustion)
+        # Güçlü trendlerde sabit RSI 68'de erken satışı önlemek için yorulma teyidi veya aşırı RSI 74 aranır.
+        elif (
+            rsi_daily >= 74
+            or ((rsi_daily >= 68 or rsi_intra >= 74) and intra_exhaustion)
+            or (
+                rally_from_20d_low_pct >= 18.0
+                and current_price >= recent_35d_high * 0.97
+                and (intra_exhaustion or rsi_daily >= 66)
+            )
         ):
             exit_code = "SIMDI_KAR_AL"
             exit_badge = "💰 ŞİMDİ KÂR AL — HİSSE FAZLA ŞİŞTİ"
@@ -834,10 +933,18 @@ def analyze_stock_exit(symbol: str, user_pos: dict | None = None) -> dict | None
                 )
 
         # 4'lü Satış Kontrol Listesi (Sade Türkçe)
-        c1_overbought = bool(rsi_daily >= 68 or (rsi_intra >= 73 and (rsi_daily >= 58 or current_price >= sma20 * 0.98)))
+        c1_overbought = bool(rsi_daily >= 74 or ((rsi_daily >= 68 or rsi_intra >= 74) and intra_exhaustion))
         c2_near_peak = bool(current_price >= recent_35d_high * 0.95 or current_price >= take_profit_1 * 0.98)
         c3_exhaustion = bool(intra_exhaustion)
         c4_earnings_safe = bool(days_to_earnings is None or days_to_earnings > 5)
+        if days_to_earnings is not None and not c4_earnings_safe:
+            c4_detail = f"DİKKAT! Bilançoya {days_to_earnings} gün kaldı ({earnings_date_str})"
+        elif earnings_date_str:
+            c4_detail = f"Bilanço tarihi: {earnings_date_str} ({days_to_earnings} gün var, yakın tehlike yok)"
+        elif not earnings_verified:
+            c4_detail = "⚠️ Bilanço takvimi doğrulanamadı (kaynak hatası) — manuel kontrol önerilir"
+        else:
+            c4_detail = "Yakın günlerde bilanço tehlikesi görünmüyor"
 
         exit_checklist = [
             {
@@ -869,16 +976,8 @@ def analyze_stock_exit(symbol: str, user_pos: dict | None = None) -> dict | None
             },
             {
                 "kriter": "Yakında bilanço (karne) sürprizi riski var mı?",
-                "ok": not c4_earnings_safe,
-                "detay": (
-                    f"DİKKAT! Bilançoya {days_to_earnings} gün kaldı ({earnings_date_str})"
-                    if not c4_earnings_safe
-                    else (
-                        f"Bilanço tarihi: {earnings_date_str} ({days_to_earnings} gün var, yakın tehlike yok)"
-                        if earnings_date_str
-                        else "Yakın günlerde bilanço tehlikesi görünmüyor"
-                    )
-                ),
+                "ok": (not c4_earnings_safe) if earnings_verified else False,
+                "detay": c4_detail,
             },
         ]
 
@@ -892,9 +991,13 @@ def analyze_stock_exit(symbol: str, user_pos: dict | None = None) -> dict | None
             "take_profit_1": take_profit_1,
             "take_profit_2": take_profit_2,
             "profit_shield_line": profit_shield_line,
+            "chandelier_stop": chandelier_stop,
+            "trailing_mode": "Chandelier 22G-2.5ATR",
             "emergency_floor": emergency_floor,
             "days_to_earnings": days_to_earnings,
             "earnings_date_str": earnings_date_str,
+            "earnings_verified": earnings_verified,
+            "earnings_source": earnings_source,
             "exit_code": exit_code,
             "exit_badge": exit_badge,
             "exit_color": exit_color,

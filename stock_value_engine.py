@@ -313,22 +313,118 @@ SEKTOR_ETFLERI = {
 #  2. YARDIMCI FONKSİYONLAR
 # ============================================================
 
+def _yahoo_v8_chart_df(symbol, range_str='1y'):
+    """Crumb-free Yahoo Finance v8 chart API fallback returning a daily Close DataFrame."""
+    from urllib.parse import quote
+
+    url = f'https://query1.finance.yahoo.com/v8/finance/chart/{quote(symbol, safe="")}?range={range_str}&interval=1d'
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+    resp = None
+    try:
+        from curl_cffi import requests as cf_requests
+        resp = cf_requests.get(url, headers=headers, impersonate='chrome124', timeout=10)
+    except Exception:
+        resp = requests.get(url, headers=headers, timeout=10)
+
+    if resp is None or resp.status_code != 200:
+        code = getattr(resp, 'status_code', 'ERR')
+        raise RuntimeError(f'Yahoo v8 chart HTTP {code}')
+
+    payload = resp.json()
+    results = (payload.get('chart') or {}).get('result') or []
+    if not results:
+        raise RuntimeError('Yahoo v8 chart bos sonuc')
+    res0 = results[0]
+    timestamps = res0.get('timestamp') or []
+    quotes = ((res0.get('indicators') or {}).get('quote') or [{}])[0]
+    closes = quotes.get('close') or []
+    if not timestamps or not closes or len(timestamps) != len(closes):
+        raise RuntimeError('Yahoo v8 chart eksik seri')
+
+    dates = [datetime.fromtimestamp(ts, tz=timezone.utc).date() for ts in timestamps]
+    df = pd.DataFrame({'Close': closes}, index=pd.to_datetime(dates))
+    df['Close'] = pd.to_numeric(df['Close'], errors='coerce')
+    df = df.dropna(subset=['Close'])
+    df = df[~df.index.duplicated(keep='last')]
+    return df
+
+
+def _vix_cboe_csv_oku():
+    """Fetch official CBOE VIX historical CSV fallback (no auth/crumb required)."""
+    import io as _io
+
+    url = 'https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv'
+    resp = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=10)
+    if resp.status_code != 200:
+        raise RuntimeError(f'CBOE CSV HTTP {resp.status_code}')
+    raw_df = pd.read_csv(_io.StringIO(resp.text))
+    raw_df.columns = [str(c).strip().upper() for c in raw_df.columns]
+    if 'DATE' not in raw_df.columns or 'CLOSE' not in raw_df.columns:
+        raise RuntimeError('CBOE CSV kolon semasi beklenmedik')
+    idx = pd.to_datetime(raw_df['DATE'], errors='coerce')
+    closes = pd.to_numeric(raw_df['CLOSE'], errors='coerce')
+    df = pd.DataFrame({'Close': closes.values}, index=idx).dropna()
+    df = df.sort_index()
+    df = tamamlanmis_gunluk_veri(df)
+    if df is None or df.empty:
+        return VeriSonucu(source='cboe_csv', error='CBOE VIX verisi bos')
+    taze, veri_tarihi = gunluk_veri_taze_mi(df)
+    if not taze:
+        return VeriSonucu(source='cboe_csv', as_of=veri_tarihi, error='CBOE VIX verisi guncel degil')
+    deger = float(df['Close'].iloc[-1])
+    if np.isfinite(deger) and deger > 0:
+        return VeriSonucu(value=deger, status='OK', source='cboe_csv', as_of=veri_tarihi)
+    return VeriSonucu(source='cboe_csv', error='CBOE VIX degeri gecersiz')
+
+
 def vix_verisi_oku():
-    """Fetch VIX with provenance. Missing data never becomes a neutral value."""
+    """Fetch VIX with provenance and multi-source fallback (yfinance -> CBOE CSV -> Yahoo v8)."""
+    errors = []
+    # 1. Primary: yfinance ^VIX
     try:
         vix = yf.Ticker('^VIX')
         df = vix.history(period='5d')
         df = tamamlanmis_gunluk_veri(df)
         if df is not None and not df.empty:
             taze, veri_tarihi = gunluk_veri_taze_mi(df)
-            if not taze:
-                return VeriSonucu(as_of=veri_tarihi, error='VIX verisi guncel degil')
-            deger = float(df['Close'].iloc[-1])
-            if np.isfinite(deger) and deger > 0:
-                return VeriSonucu(value=deger, status='OK', as_of=veri_tarihi)
-        return VeriSonucu(error='VIX verisi bos veya gecersiz')
+            if taze:
+                deger = float(df['Close'].iloc[-1])
+                if np.isfinite(deger) and deger > 0:
+                    return VeriSonucu(value=deger, status='OK', source='yfinance', as_of=veri_tarihi)
+                errors.append('yfinance: gecersiz deger')
+            else:
+                errors.append(f'yfinance: eski ({veri_tarihi})')
+        else:
+            errors.append('yfinance: bos')
     except Exception as exc:
-        return VeriSonucu(error=f'{type(exc).__name__}: {str(exc)[:120]}')
+        errors.append(f'yfinance: {type(exc).__name__}')
+
+    # 2. Fallback: Official CBOE VIX History CSV
+    try:
+        cboe_res = _vix_cboe_csv_oku()
+        if cboe_res.uygun:
+            return cboe_res
+        errors.append(f'cboe_csv: {cboe_res.error}')
+    except Exception as exc:
+        errors.append(f'cboe_csv: {type(exc).__name__}')
+
+    # 3. Fallback: Crumb-free Yahoo v8 chart API
+    try:
+        df_v8 = _yahoo_v8_chart_df('^VIX', range_str='1mo')
+        df_v8 = tamamlanmis_gunluk_veri(df_v8)
+        if df_v8 is not None and not df_v8.empty:
+            taze, veri_tarihi = gunluk_veri_taze_mi(df_v8)
+            if taze:
+                deger = float(df_v8['Close'].iloc[-1])
+                if np.isfinite(deger) and deger > 0:
+                    return VeriSonucu(value=deger, status='OK', source='yahoo_v8_chart', as_of=veri_tarihi)
+            errors.append(f'yahoo_v8: eski ({veri_tarihi})')
+        else:
+            errors.append('yahoo_v8: bos')
+    except Exception as exc:
+        errors.append(f'yahoo_v8: {type(exc).__name__}')
+
+    return VeriSonucu(error='; '.join(errors)[:180] or 'VIX okunamadi')
 
 
 def vix_oku():
@@ -336,30 +432,66 @@ def vix_oku():
 
 
 def spy_12ay_verisi_oku():
-    """Fetch SPY 12-month return with provenance and explicit failure state."""
+    """Fetch SPY 12-month return with provenance and Yahoo v8 chart fallback."""
+    errors = []
+    # 1. Primary: yfinance SPY
     try:
         spy = yf.Ticker('SPY')
         df = spy.history(period='1y')
         df = tamamlanmis_gunluk_veri(df)
         if df is not None and len(df) > 20:
             taze, veri_tarihi = gunluk_veri_taze_mi(df)
-            if not taze:
-                return VeriSonucu(as_of=veri_tarihi, error='SPY verisi guncel degil')
-            ilk = float(df['Close'].iloc[0])
-            son = float(df['Close'].iloc[-1])
-            if np.isfinite(ilk) and np.isfinite(son) and ilk > 0:
-                getiri = (son - ilk) / ilk
-                return VeriSonucu(value=getiri, status='OK', as_of=veri_tarihi)
-        return VeriSonucu(error='SPY verisi bos veya yetersiz')
+            if taze:
+                ilk = float(df['Close'].iloc[0])
+                son = float(df['Close'].iloc[-1])
+                if np.isfinite(ilk) and np.isfinite(son) and ilk > 0:
+                    getiri = (son - ilk) / ilk
+                    return VeriSonucu(value=getiri, status='OK', source='yfinance', as_of=veri_tarihi)
+                errors.append('yfinance: gecersiz deger')
+            else:
+                errors.append(f'yfinance: eski ({veri_tarihi})')
+        else:
+            errors.append('yfinance: bos veya yetersiz')
     except Exception as exc:
-        return VeriSonucu(error=f'{type(exc).__name__}: {str(exc)[:120]}')
+        errors.append(f'yfinance: {type(exc).__name__}')
+
+    # 2. Fallback: Crumb-free Yahoo v8 chart API
+    try:
+        df_v8 = _yahoo_v8_chart_df('SPY', range_str='1y')
+        df_v8 = tamamlanmis_gunluk_veri(df_v8)
+        if df_v8 is not None and len(df_v8) > 20:
+            taze, veri_tarihi = gunluk_veri_taze_mi(df_v8)
+            if taze:
+                ilk = float(df_v8['Close'].iloc[0])
+                son = float(df_v8['Close'].iloc[-1])
+                if np.isfinite(ilk) and np.isfinite(son) and ilk > 0:
+                    getiri = (son - ilk) / ilk
+                    return VeriSonucu(value=getiri, status='OK', source='yahoo_v8_chart', as_of=veri_tarihi)
+            errors.append(f'yahoo_v8: eski ({veri_tarihi})')
+        else:
+            errors.append('yahoo_v8: bos veya yetersiz')
+    except Exception as exc:
+        errors.append(f'yahoo_v8: {type(exc).__name__}')
+
+    return VeriSonucu(error='; '.join(errors)[:180] or 'SPY okunamadi')
 
 
 def spy_12ay_getiri():
     return spy_12ay_verisi_oku().value
 
+
 def bilanco_yakin_mi(sembol, gun_esik=7):
-    """Bilanço açıklamasına 7 gün kala True döner (Earnings Blackout)."""
+    """Bilanço açıklamasına `gun_esik` gün kala True döner (Çok kaynaklı Earnings Blackout)."""
+    try:
+        from web.components.earnings_calendar import get_upcoming_earnings
+        info = get_upcoming_earnings(sembol, max_days=max(90, gun_esik + 7))
+        days = info.get('days_to_earnings')
+        if days is not None and 0 <= int(days) <= int(gun_esik):
+            return True
+        if info.get('verified'):
+            return False
+    except Exception:
+        pass
     try:
         ticker = yf.Ticker(sembol)
         calendar = ticker.calendar
@@ -376,7 +508,7 @@ def bilanco_yakin_mi(sembol, gun_esik=7):
             t_date = date_val.date() if hasattr(date_val, 'date') else date_val
             if bugun <= t_date <= esik_tarih:
                 return True
-    except:
+    except Exception:
         pass
     return False
 
