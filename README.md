@@ -1,6 +1,6 @@
 <div align="center">
   <h1>🚀 StockPredictionPro & QuantBot — Dual-Engine AI Quant Platform (+ MCP Server)</h1>
-  <p><strong>Engine 1: Crypto Futures Microstructure XGBoost Execution · Engine 2: Institutional Equity Factor (v3.1), 6-Layer Unified Verdict, Live News Shock Veto, Triple-Barrier ML & Model Context Protocol (MCP) Server</strong></p>
+  <p><strong>Engine 1: Crypto Futures Cross-Sectional Panel ML Execution · Engine 2: Institutional Equity Factor (v3.1), 6-Layer Unified Verdict, Live News Shock Veto, Triple-Barrier ML & Model Context Protocol (MCP) Server</strong></p>
 
   <p>
     <a href="https://stockpredictionpro-fejlhzqeqvphuetsafqnun.streamlit.app"><img src="https://img.shields.io/badge/Streamlit_Cloud-Live_App_(Private_Terminal)-FF4B4B?logo=streamlit&logoColor=white" height="20" alt="Live App (Private Terminal)" /></a>
@@ -65,7 +65,7 @@ An **11-page Streamlit FinTech & Quant Platform** for US equities (`NVDA`, `MU`,
 5. **📅 Crumb-Proof Earnings Catalyst & "Sell-the-News" Lab (`earnings_calendar.py`):**
    - Multi-source earnings verification (`yfinance` → **Nasdaq Calendar & Surprise API**), flagging `earnings_verified=False` Fail-Closed when upstream data fails; audits 8 quarters of post-earnings drift and blocks full-size entries near binary events.
 6. **💼 Per-Lot FIFO Tax (PPI-Indexed), HRP & FHS VaR Risk Suite (`portfolio_tracker.py`, `tax_engine.py`, `stress_test.py`, `portfolio_risk.py`):**
-   - Dual-currency (**USD & TRY**) FIFO lot accounting with **official Turkish Statistical Institute PPI (TÜİK Yİ-ÜFE, 2021–2026) capital-gains cost indexing**; **EWMA (`λ=0.94`) Filtered Historical Simulation VaR/CVaR**, **López de Prado Hierarchical Risk Parity (HRP)**, multi-factor (`SPY`, `SMH`, `tail_beta`, `USD/TRY`) stress tests, and concentration brakes (`> 40%` stock / `> 60%` sector).
+   - Dual-currency (**USD & TRY**) FIFO lot accounting with **official Turkish Statistical Institute Producer Price Index (PPI, 2021–2026) capital-gains cost indexing**; **EWMA (`λ=0.94`) Filtered Historical Simulation VaR/CVaR**, **López de Prado Hierarchical Risk Parity (HRP)**, multi-factor (`SPY`, `SMH`, `tail_beta`, `USD/TRY`) stress tests, and concentration brakes (`> 40%` stock / `> 60%` sector).
 7. **🛡️ Self-Healing Observability, Watchdog & CI (`system_health.py`, `health_watchdog.py`, `.github/workflows/`):**
    - Central JSONL black-box error tracking, stale-scan banners, `if: failure()` Telegram alerts, automated **Dead-Man's Switch Watchdog** (`5/5` green), and **GitHub Actions CI (`62/62` Equity tests passing)** — alongside the automated 5d/10d/15d `signal_journal.py` scorecard and persistent-memory `ai_analyst.py`.
 
