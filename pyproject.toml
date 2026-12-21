@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stockpredictionpro-quant"
-version = "1.1.0"
-description = "Read-only quantitative equity research MCP server exposing live US & BIST (.IS) technicals, Dip-Hunter staged zones, 15-day Triple-Barrier ML probabilities, earnings guardrails, macro regime, and FIFO lot tracking."
+version = "1.2.0"
+description = "Fail-closed read-only quantitative equity research MCP server exposing live US & BIST (.IS) technicals, Dip-Hunter staged zones with Anchored VWAP & active stops, zero-leakage 15-day Triple-Barrier ML with Brier Skill Score gating, multi-source verified earnings guardrails, macro regime, and FIFO lot tracking."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

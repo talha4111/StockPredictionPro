@@ -10,6 +10,7 @@
     <a href="https://www.tencentcloud.com/act/pro/workbuddy-builder-showcase?lang=en#wb-github"><img src="https://img.shields.io/badge/Tencent_Cloud-Official_WorkBuddy_Showcase-0052D9" height="20" alt="Tencent Cloud Showcase" /></a>
     <a href="#🔐-enterprise-security--architecture"><img src="https://img.shields.io/badge/Security-PBKDF2_%2B_TOTP_2FA_%2B_WAF-0D9488" height="20" alt="Security" /></a>
     <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-22C55E" height="20" alt="License MIT" /></a>
+    <a href=".github/workflows/ci_tests.yml"><img src="https://img.shields.io/badge/Tests-186%20Passing%20(62%20Equity%20%7C%20124%20Crypto)-16A34A" height="20" alt="186 Tests Passing" /></a>
   </p>
 </div>
 
@@ -40,36 +41,39 @@ In our verified live workflow (**Hy4 preview** orchestrating the local MCP tools
 
 **StockPredictionPro** is a dual-engine quantitative trading, equity research, and **Model Context Protocol (`stdio` MCP)** ecosystem combining:
 
-### ⚡ ENGINE 1: Crypto Futures & Microstructure XGBoost Engine (`QuantBot/`)
-- **Per-Symbol Walk-Forward XGBoost Classifiers:** Integrated with **Binance Futures (`CCXT`)** and **Interactive Brokers (`TWS`)** (`n_estimators=500`, `max_depth=4`), gated by out-of-sample Walk-Forward validation and **Brier Skill Score**.
-- **Order-Book & Microstructure Features:** Real-time Order Book Imbalance (`OB_Imbalance`), `Funding_Rate`, `Open_Interest`, Choppiness Index (`CHOP`), `ADX`, and `Volume_ZScore`.
-- **Multi-Layer Execution Guardrails & Optuna Tuning:** Dynamic drawdown margin scaling (`1.0x ➔ 0.30x`), daily equity circuit breaker, 24-hour **Symbol Guard** quarantine for losing pairs, single Hard-Stop synchronization, **Binance Income Ledger** (`REALIZED_PNL`, `COMMISSION`, `FUNDING_FEE`) reconciliation, and **Optuna** hyperparameter optimization.
+### ⚡ ENGINE 1: Crypto Futures Cross-Sectional Panel ML & Resilient Execution Engine (`QuantBot/`)
+- **Cross-Sectional Panel ML (`panel_alpha_engine.py`):** Replaces noisy per-coin overfit models with a unified **XGBoost (`0.55`) + HistGradientBoosting (`0.45`)** panel ensemble predicting `BTC-residual` forward returns (`open[t+1] → close[t+h]`, neutral rows retained). Uses **within-timestamp cross-sectional percentile ranks**, **Purged + Embargo Walk-Forward CV**, **López de Prado Sample Uniqueness** weights, **OOF Isotonic calibration**, and a strict Fail-Closed **Brier Skill Score (`BSS`)** quality gate (plus atomic hot-reload into `scanner_loop.py`).
+- **Point-in-Time Perpetual Futures Microstructure (`tarayici.py`):** Strictly backward-looking (zero look-ahead) `Funding_ZScore`, `Funding_Cum_24h`, `OI_Pct_Change`, `OI_Price_Regime`, `CVD_ZScore`, `RS_vs_BTC_12` / `RS_vs_BTC_48`, and `GK_Vol_Ratio` (Garman-Klass squeeze ratio), with **V6 availability masking** and a crypto-only universe filter excluding TradFi stock/commodity/stablecoin perps.
+- **Institutional Risk, Kill-Switch & Maker-First Execution (`risk_manager.py`, `order_engine.py`, `position_tracker.py`):**
+  - **Hard Equity Kill-Switch (Force-Flatten):** Daily drawdown breach (`-4%` Demo / `-2%` Live) cancels algo orders and closes open positions via `reduceOnly` with Telegram alerts.
+  - **BTC-Beta Cluster & Risk Budget Caps:** Limits net directional exposure to `±1.50x` BTC-beta, total open SL risk to `≤ 5%`, portfolio heat to `≤ 25%`, and max `3` concurrent positions (`≤ 2`/sector).
+  - **Net-of-Cost EV Gate & Post-Only (`GTX`) Execution:** Deducts fees, dynamic slippage (`slippage_model.py`), and 8h funding drag before entry (`net_ev_r ≥ +0.05R`), preferring `GTX` maker entries (`0.02%`) with safe market remainder fallback, plus **Binance Algo Order API** hard-stop reconciliation (`order_sync.py`) and **Symbol Guard** quarantine.
+- **24/7 Volatility-Jump Guard & Observability (`analist.py`, `crypto_health.py`, `crypto_watchdog.py`):** Replaces blanket weekend hour locks with a 24/7 realized BTC **volatility-jump detector** and 15-minute TTL cached Fear & Greed; central JSONL black-box logging (`crypto_health.jsonl`), **WebSocket exponential backoff & heartbeat monitoring**, rate-limited ops alerts, **`4/4` passing watchdog**, and **`124/124` passing unit tests**.
 
-### 📈 ENGINE 2: Global Equity Factor Platform (v3.1) & 6-Layer Unified Verdict Engine (`web/`)
-An **11-page Streamlit FinTech & Quant Platform** for US equities (`NVDA`, `MU`, `COHR`, `MRVL`, `RKLB`, `AVGO`, etc.) and BIST (`.IS`), featuring a **Point-in-Time 4-Pillar Cross-Sectional Factor Engine** (*Quality 35%, Value 20%, Momentum 30%, Risk 15%* — validated on **QuantConnect 2021–2026** & live **Shadow Paper Testing**) and a conflict-free **6-Layer Unified Verdict Engine (`unified_verdict.py`)**:
+### 📈 ENGINE 2: Institutional Equity Factor Platform (v3.1), Fail-Closed 6-Layer Verdict & Risk/Tax Suite (`web/`)
+An **11-page Streamlit FinTech & Quant Platform** for US equities (`NVDA`, `MU`, `COHR`, `MRVL`, `RKLB`, `AVGO`, etc.) and BIST (`.IS`), featuring a **Point-in-Time 4-Pillar Cross-Sectional Factor Engine** (*Quality 35% incl. Novy-Marx `GP/Assets`, Value 20% incl. `EV/EBITDA` & `Shareholder Yield`, Momentum 30% incl. Residual Momentum, Risk 15%* — backed by live **SEC EDGAR `companyfacts`**, validated on **QuantConnect 2021–2026** & live **Shadow Paper Testing**) and a Fail-Closed **6-Layer Unified Verdict Engine (`unified_verdict.py`)**:
 
-1. **🗞️ Live News Shock & Event Veto (`news_intelligence.py`):**
-   - Scans real-time Google News RSS feeds and analyst rating/price-target revisions (`yfinance`).
-   - Classifies drawdowns into **Company-Specific Damage (`SIRKET_HASARI`)**, **Macro/Sector Selloff (`MAKRO_SEKTOR`)**, **Idiosyncratic Weakness (`AYRISAN_ZAYIFLIK`)**, or **Healthy Technical Pullback (`SAGLIKLI_DUZELTME`)**.
-   - Enforces a **Hard Veto (`HABER_VETOSU`)** on operational halts, launch delays, legal/SEC probes, equity dilution, or downgrades — and **automatically lifts the veto** once price holds above the post-shock low for 3–5 sessions (`≥ +3%` cushion).
-2. **🌍 Macro Regime Filter (`investment_committee.py`):**
-   - Monitors `SPY`, `SMH`, `^VIX`, and `^TNX` (US 10Y Yield). Locks Tier-1 buying during high-fear regimes (`VIX ≥ 25`, `KRIZ_YUKSEK_RISK`), restricting entries to deep-discount Tier-2 supports with half-size risk.
-3. **🤖 Triple-Barrier Calibrated AI (`stock_ai_predictor.py`):**
-   - Predicts 15-trading-day Target vs. Stop-Loss hit probability (`±1.8 ATR`), calibrated out-of-sample across **2,837 historical dip events** and 25 **Historical Twin Analogs** (`≥ 58%` win-probability gate).
-4. **📉 8-Gate Structural Dip & Exit Hunter (`dip_hunter.py`):**
-   - Non-sliding structural support boxes (Fibonacci `0.618`, 20-day swing lows, ATR bands), daily reversal confirmation, 3-day no-new-low falling-knife protection, and Reward/Risk `≥ 1.5R`.
-5. **📅 Earnings Catalyst & "Sell-the-News" Lab:**
-   - Audits 8 quarters of post-earnings 1-day/5-day drift and "beat-and-drop" frequency; blocks new full-size entries within `≤ 14 days` of earnings.
-6. **💼 Per-Lot FIFO Tax & Concentration Brake (`portfolio_tracker.py`, `portfolio_risk.py`):**
-   - Dual-currency (**USD & TRY**) Midas FIFO lot accounting with CBRT/PPI tax drafting; blocks premature averaging-down (`< 15%` from last buy or `VIX ≥ 25`) and flags single-stock (`> 40%`) or single-sector (`> 60%`) concentration.
-7. **📒 Live Out-of-Sample Signal Scorecard (`signal_journal.py`) & 🧠 Persistent-Memory AI Analyst (`ai_analyst.py`):**
-   - Automatically logs `AL` signals alongside legacy signals blocked by the new risk gates (`ENGELLENDI`), evaluating 5d/10d/15d outcomes; paired with a persistent-memory hybrid LLM (`Gemini 2.5` / `Groq` / `OpenAI` + local quant engine) strategist desk.
+1. **🗞️ Clause-Level Live News Shock & Event Veto (`news_intelligence.py`):**
+   - Scans Google News RSS feeds and analyst revisions with **clause-level entity attribution, reversal/negation handling**, and optional cached LLM micro-arbitration — marking unverified feeds Fail-Closed (`DOGRULANAMADI`).
+   - Classifies drawdowns into **Company-Specific Damage (`SIRKET_HASARI`)**, **Macro/Sector Selloff (`MAKRO_SEKTOR`)**, **Idiosyncratic Weakness (`AYRISAN_ZAYIFLIK`)**, or **Healthy Technical Pullback (`SAGLIKLI_DUZELTME`)** with a **Hard Veto (`HABER_VETOSU`)** that auto-lifts on post-shock stabilization.
+2. **🌍 Multi-Source Resilient Macro Regime Filter (`investment_committee.py`, `stock_value_engine.py`):**
+   - Monitors `SPY`, `SMH`, `^VIX`, and `^TNX` with crumb-proof fallback chains (`yfinance` → **CBOE VIX CSV** → **Yahoo v8 Chart**). Locks Tier-1 buying during high-fear regimes (`VIX ≥ 25`, `KRIZ_YUKSEK_RISK`).
+3. **🤖 Zero-Leakage Triple-Barrier Calibrated AI (`stock_ai_predictor.py`):**
+   - Predicts 15-trading-day Target vs. Stop-Loss hit probability using **zero `.bfill()` look-ahead**, **López de Prado Sample Uniqueness** weights, dynamic market/sector benchmarks, **3-fold Purged Walk-Forward OOF Isotonic calibration**, and **Brier Skill Score (`BSS`) gating** (`≥ 58%` win-probability gate).
+4. **📉 8-Gate Structural Dip, Anchored VWAP & Chandelier Exit Hunter (`dip_hunter.py`):**
+   - Non-sliding structural support boxes (Fibonacci `0.618`, 20-day lows, **Anchored VWAP support**), split `tier1_stop` / `catastrophic_stop` / `active_stop`, **Chandelier Exit (`22d - 2.5 ATR`) ratchet**, 3-day no-new-low protection, and Reward/Risk `≥ 1.5R`.
+5. **📅 Crumb-Proof Earnings Catalyst & "Sell-the-News" Lab (`earnings_calendar.py`):**
+   - Multi-source earnings verification (`yfinance` → **Nasdaq Calendar & Surprise API**), flagging `earnings_verified=False` Fail-Closed when upstream data fails; audits 8 quarters of post-earnings drift and blocks full-size entries near binary events.
+6. **💼 Per-Lot FIFO Tax (Official TÜİK Yİ-ÜFE), HRP & FHS VaR Risk Suite (`portfolio_tracker.py`, `tax_engine.py`, `stress_test.py`, `portfolio_risk.py`):**
+   - Dual-currency (**USD & TRY**) FIFO lot accounting with **official TÜİK Yİ-ÜFE (2021–2026) Turkish GVK Mükerrer Md. 80/81** cost-indexing & tax drafting; **EWMA (`λ=0.94`) Filtered Historical Simulation VaR/CVaR**, **López de Prado Hierarchical Risk Parity (HRP)**, multi-factor (`SPY`, `SMH`, `tail_beta`, `USD/TRY`) stress tests, and concentration brakes (`> 40%` stock / `> 60%` sector).
+7. **🛡️ Self-Healing Observability, Watchdog & CI (`system_health.py`, `health_watchdog.py`, `.github/workflows/`):**
+   - Central JSONL black-box error tracking, stale-scan banners, `if: failure()` Telegram alerts, automated **Dead-Man's Switch Watchdog** (`5/5` green), and **GitHub Actions CI (`62/62` Equity tests passing)** — alongside the automated 5d/10d/15d `signal_journal.py` scorecard and persistent-memory `ai_analyst.py`.
 
 ---
 
 ## 🔌 MCP Server Integration (WorkBuddy, Cline, Cursor & Claude Desktop)
 
-`StockPredictionPro` includes a read-only local `stdio` JSON-RPC 2.0 **MCP Server** ([`mcp_server.py`](mcp_server.py), manifest in [`smithery.yaml`](smithery.yaml) and [`glama.json`](glama.json)) exposing 4 live quantitative tools. All 4 tools carry standard MCP `ToolAnnotations` (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`) and have been tested live with **Tencent WorkBuddy (Hy4 preview)** as well as standard MCP clients (**Cline**, **Cursor**, **Claude Desktop**):
+`StockPredictionPro` includes a read-only local `stdio` JSON-RPC 2.0 **MCP Server** (`v1.2.0`, [`mcp_server.py`](mcp_server.py), manifest in [`smithery.yaml`](smithery.yaml) and [`glama.json`](glama.json)) exposing 4 live quantitative tools (including Fail-Closed `news_verified`/`earnings_verified`, `brier_skill_score`, `avwap_support`, and `active_stop` telemetry). All 4 tools carry standard MCP `ToolAnnotations` (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`) and have been tested live with **Tencent WorkBuddy (Hy4 preview)** as well as standard MCP clients (**Cline**, **Cursor**, **Claude Desktop**):
 
 | MCP Tool Name | Safety Hints | Description |
 | :--- | :---: | :--- |
@@ -109,12 +113,11 @@ pip install -r requirements.txt
 
 **StockPredictionPro & QuantBot**, iki ana motordan oluşan kurumsal bir algoritmik ticaret ve finansal yapay zeka platformudur:
 
-- ⚡ **Motor 1 — Kripto Vadeli İşlemler & Mikroyapı XGBoost Motoru (`QuantBot/`):** Binance Futures (`CCXT`) ve Interactive Brokers (`TWS`) entegreli, Walk-Forward ve Brier Skill Score denetimli `XGBoost` modelleri; Emir Defteri Dengesizliği (`OB_Imbalance`), Fonlama Oranı, Açık Pozisyon, `CHOP` filtresi, 24 saatlik **Symbol Guard** karantinası, Binance Income Ledger mutabakatı ve **Optuna** optimizasyonu.
-- 📈 **Motor 2 — Küresel Borsa 4-Sütunlu Faktör Platformu (v3.1), 6 Katmanlı Tek Karar Motoru & MCP Sunucusu (`web/`):**
-  - **Tek Birleşik Nihai Karar Motoru (`unified_verdict.py`):** `Haber Şoku`, `Piyasa/VIX`, `AI 15G`, `Teknik/Dip`, `Bilanço` ve `Portföy Freni` oylarını tek bir çelişkisiz hükümde birleştirir.
-  - **Canlı Haber & "Neden Düştü?" Teşhis Radarı (`news_intelligence.py`):** Şirket hasarını (`HABER_VETOSU`) makro/sektör satışından ayırır; haber dibi üzerinde 3–5 gün tutunma sağlandığında vetoyu otomatik kaldırır.
-  - **Canlı Sinyal Karnesi (`signal_journal.py`):** Verilen `AL` sinyallerini ve yeni kilitlerin durdurduğu eski tip sinyalleri (`ENGELLENDI`) kaydedip 5/10/15 iş günü sonra otomatik puanlar.
-  - **Kalıcı Hafızalı AI Uzman Analist (`10_ai_analist.py`) & Yerel MCP Sunucusu (`mcp_server.py`).**
+- ⚡ **Motor 1 — Kripto Vadeli İşlemler Cross-Sectional Panel ML & Dayanıklı İcra Motoru (`QuantBot/`):** `XGBoost + HistGradientBoosting` ensemble panel modeli (BTC-residual hedef, Purged Walk-Forward CV, Sample Uniqueness, Isotonic kalibrasyon, Fail-Closed `BSS`), sıfır look-ahead perpetual mikroyapı özellikleri (`Funding_ZScore`, `OI_Price_Regime`, `CVD_ZScore`, `RS_vs_BTC`, `GK_Vol_Ratio`), **Hard Equity Kill-Switch (Force-Flatten)**, BTC-Beta (`±1.50x`) korelasyon limiti, Net-of-Cost EV kapısı + **Post-Only (`GTX`)** maker giriş, `crypto_health.py` kara kutu + WSS backoff/heartbeat ve `crypto_watchdog.py` (`4/4` yeşil, **`124/124` birim test**).
+- 📈 **Motor 2 — Küresel Borsa 4-Sütunlu Faktör Platformu (v3.1), Fail-Closed 6 Katmanlı Karar & Vergi/Risk Motoru (`web/`):**
+  - **Tek Birleşik Nihai Karar Motoru (`unified_verdict.py`):** Fail-Closed `Haber Şoku`, çok kaynaklı `Piyasa/VIX` (CBOE CSV + Yahoo v8), sızıntısız `AI 15G` (OOF Isotonic + `BSS`), `Anchored VWAP / Chandelier Exit` destekli `Teknik/Dip`, Nasdaq yedekli `Bilanço` ve `Portföy Freni` oylarını tek hükümde birleştirir.
+  - **Kurumsal Portföy Riski & Vergi (`stress_test.py`, `tax_engine.py`):** **EWMA (`λ=0.94`) FHS VaR/CVaR**, **López de Prado HRP**, resmi **TÜİK Yİ-ÜFE (2021–2026) GVK Md. 80/81** vergi motoru, `Shareholder Yield` + Novy-Marx `GP/Assets` + SEC EDGAR `companyfacts` yedeği.
+  - **Kara Kutu, Dead-Man's Switch & CI (`system_health.py`, `health_watchdog.py`, `.github/workflows/`):** Otomatik `if: failure()` Telegram alarmları, bayat veri uyarıları ve **`62/62` GitHub Actions CI testi** (toplam **`186/186` yeşil test**).
 
 ---
 
@@ -128,22 +131,29 @@ pip install -r requirements.txt
 
 ```text
 StockPredictionPro/
-├── QuantBot/                            # Engine 1: Crypto Futures XGBoost, OB_Imbalance, Symbol Guard & Optuna
-├── mcp_server.py                        # Local stdio MCP Server (WorkBuddy / Claude / Cursor)
+├── QuantBot/                            # Engine 1: Cross-Sectional Panel ML, Perpetual Microstructure, Kill-Switch, Watchdog (124 tests)
+├── .github/workflows/                   # Equity CI (62 tests), Auto Market Scan, Dip Hunter Alerts & Dead-Man's Switch Watchdog
+├── mcp_server.py                        # Local stdio MCP Server v1.2.0 (WorkBuddy / Claude / Cursor)
 ├── web/                                 # Engine 2: 11-Page Streamlit Equity Quant & FinTech Platform
-│   ├── app.py                           # Multi-page application entry + WAF & TOTP 2FA auth
+│   ├── app.py                           # Multi-page application entry + WAF, TOTP 2FA & system health banners
 │   ├── components/
-│   │   ├── unified_verdict.py           # 6-engine hierarchical single verdict synthesizer
-│   │   ├── news_intelligence.py         # Google News RSS + analyst revisions + shock veto & absorption
-│   │   ├── dip_hunter.py                # 8-gate Dip Hunter, Exit Hunter & Telegram alerts
-│   │   ├── stock_ai_predictor.py        # 15-day Triple-Barrier calibrated ML (2,837 OOS events)
-│   │   ├── portfolio_risk.py            # Averaging-down brake & sector/stock concentration guard
+│   │   ├── unified_verdict.py           # 6-engine Fail-Closed hierarchical single verdict synthesizer
+│   │   ├── news_intelligence.py         # Clause-level Google News RSS + shock veto & Fail-Closed guards
+│   │   ├── dip_hunter.py                # 8-gate Dip Hunter, Anchored VWAP, Chandelier Exit & split stops
+│   │   ├── earnings_calendar.py         # Multi-source earnings verification (yfinance + Nasdaq API)
+│   │   ├── stock_ai_predictor.py        # Zero-leakage 15d Triple-Barrier ML (Purged WF, Isotonic, BSS)
+│   │   ├── tax_engine.py                # Official TÜİK Yİ-ÜFE (2021–2026) GVK Md. 80/81 tax engine
+│   │   ├── stress_test.py               # EWMA (λ=0.94) FHS VaR/CVaR, HRP & multi-factor stress testing
+│   │   ├── portfolio_risk.py            # Averaging-down brake & dynamic GICS/BIST concentration guard
+│   │   ├── system_health.py             # Central JSONL black-box, resilient_call & stale-data detection
 │   │   ├── signal_journal.py            # Automated 5d/10d/15d out-of-sample signal scorecard
-│   │   ├── investment_committee.py      # Macro regime (SPY/SMH/VIX/TNX) & earnings catalyst lab
+│   │   ├── investment_committee.py      # Multi-source macro regime (SPY/SMH/VIX/TNX) & catalyst lab
 │   │   ├── portfolio_tracker.py         # Midas FIFO lot matcher (USD & TRY tax/cost engine)
 │   │   ├── ai_analyst.py                # Persistent-memory hybrid LLM + quant analyst engine
 │   │   └── security_shield.py           # PBKDF2, RFC 6238 TOTP 2FA & application-layer WAF
+│   ├── scripts/                         # Scheduled scan job & health_watchdog.py
 │   └── pages/                           # 11 interactive pages (Screener, Single-Stock, Dip Hunter, AI Analyst...)
+├── tests/                               # Automated Equity unit test suite (62 tests in GitHub Actions CI)
 ├── quantconnect_top20/                  # QuantConnect Walk-Forward validation & research pipeline
 └── requirements.txt
 ```

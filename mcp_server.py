@@ -27,7 +27,7 @@ if PROJECT_ROOT not in sys.path:
 
 SERVER_INFO = {
     "name": "stockpredictionpro-quant",
-    "version": "1.1.0",
+    "version": "1.2.0",
 }
 
 _READ_ONLY_ANNOTATIONS = {
