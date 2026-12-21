@@ -64,8 +64,8 @@ An **11-page Streamlit FinTech & Quant Platform** for US equities (`NVDA`, `MU`,
    - Non-sliding structural support boxes (Fibonacci `0.618`, 20-day lows, **Anchored VWAP support**), split `tier1_stop` / `catastrophic_stop` / `active_stop`, **Chandelier Exit (`22d - 2.5 ATR`) ratchet**, 3-day no-new-low protection, and Reward/Risk `≥ 1.5R`.
 5. **📅 Crumb-Proof Earnings Catalyst & "Sell-the-News" Lab (`earnings_calendar.py`):**
    - Multi-source earnings verification (`yfinance` → **Nasdaq Calendar & Surprise API**), flagging `earnings_verified=False` Fail-Closed when upstream data fails; audits 8 quarters of post-earnings drift and blocks full-size entries near binary events.
-6. **💼 Per-Lot FIFO Tax (Official TÜİK Yİ-ÜFE), HRP & FHS VaR Risk Suite (`portfolio_tracker.py`, `tax_engine.py`, `stress_test.py`, `portfolio_risk.py`):**
-   - Dual-currency (**USD & TRY**) FIFO lot accounting with **official TÜİK Yİ-ÜFE (2021–2026) Turkish GVK Mükerrer Md. 80/81** cost-indexing & tax drafting; **EWMA (`λ=0.94`) Filtered Historical Simulation VaR/CVaR**, **López de Prado Hierarchical Risk Parity (HRP)**, multi-factor (`SPY`, `SMH`, `tail_beta`, `USD/TRY`) stress tests, and concentration brakes (`> 40%` stock / `> 60%` sector).
+6. **💼 Per-Lot FIFO Tax (PPI-Indexed), HRP & FHS VaR Risk Suite (`portfolio_tracker.py`, `tax_engine.py`, `stress_test.py`, `portfolio_risk.py`):**
+   - Dual-currency (**USD & TRY**) FIFO lot accounting with **official Turkish Statistical Institute PPI (TÜİK Yİ-ÜFE, 2021–2026) capital-gains cost indexing**; **EWMA (`λ=0.94`) Filtered Historical Simulation VaR/CVaR**, **López de Prado Hierarchical Risk Parity (HRP)**, multi-factor (`SPY`, `SMH`, `tail_beta`, `USD/TRY`) stress tests, and concentration brakes (`> 40%` stock / `> 60%` sector).
 7. **🛡️ Self-Healing Observability, Watchdog & CI (`system_health.py`, `health_watchdog.py`, `.github/workflows/`):**
    - Central JSONL black-box error tracking, stale-scan banners, `if: failure()` Telegram alerts, automated **Dead-Man's Switch Watchdog** (`5/5` green), and **GitHub Actions CI (`62/62` Equity tests passing)** — alongside the automated 5d/10d/15d `signal_journal.py` scorecard and persistent-memory `ai_analyst.py`.
 
@@ -142,7 +142,7 @@ StockPredictionPro/
 │   │   ├── dip_hunter.py                # 8-gate Dip Hunter, Anchored VWAP, Chandelier Exit & split stops
 │   │   ├── earnings_calendar.py         # Multi-source earnings verification (yfinance + Nasdaq API)
 │   │   ├── stock_ai_predictor.py        # Zero-leakage 15d Triple-Barrier ML (Purged WF, Isotonic, BSS)
-│   │   ├── tax_engine.py                # Official TÜİK Yİ-ÜFE (2021–2026) GVK Md. 80/81 tax engine
+│   │   ├── tax_engine.py                # Official PPI-indexed (Turkish Statistical Institute, 2021–2026) FIFO tax engine
 │   │   ├── stress_test.py               # EWMA (λ=0.94) FHS VaR/CVaR, HRP & multi-factor stress testing
 │   │   ├── portfolio_risk.py            # Averaging-down brake & dynamic GICS/BIST concentration guard
 │   │   ├── system_health.py             # Central JSONL black-box, resilient_call & stale-data detection
