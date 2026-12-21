@@ -2,8 +2,8 @@ name: Alim ve Satis Avcisi Telegram Alarm
 
 on:
   schedule:
-    # Sadece ABD Borsası açıkken (Pazartesi-Cuma, 13:30-20:30 UTC / 16:30-23:30 TSİ) her 20 dakikada bir çalışır
-    - cron: '*/20 13-20 * * 1-5'
+    # Sadece ABD Borsası seansında Pazartesi-Cuma 4 sakin slotta çalışır (UTC 15:17, 17:17, 19:17, 21:17 = TSİ 18:17, 20:17, 22:17, 00:17)
+    - cron: '17 15,17,19,21 * * 1-5'
   workflow_dispatch:
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          python web/scripts/alim_avcisi_tarayici.py
+          python web/scripts/alim_avcisi_tarayici.py --auto-daily-summary
 
       - name: Persist Alert State to alert-state branch (main dalını kirletmeden kaydet)
         run: |

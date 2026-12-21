@@ -21,7 +21,10 @@ QUANTBOT_AYAR_PATH = os.path.join(PROJECT_ROOT, "QuantBot", "ayar.json")
 STATE_PATH = os.path.join(DATA_DIR, "dip_alert_state.json")
 WATCHLIST_PATH = os.path.join(DATA_DIR, "watchlist.json")
 
-DEFAULT_SYMBOLS = ["MU", "COHR", "MRVL", "RKLB", "VST", "AVGO"]
+DEFAULT_SYMBOLS = [
+    "MU", "NVDA", "TSM", "AVGO", "COHR", "MRVL", "VRT",
+    "MSFT", "GOOGL", "AMZN", "RKLB", "VST", "BRK-B",
+]
 _MEMORY_ALERT_STATE: dict = {}
 
 try:
@@ -51,6 +54,14 @@ def load_dip_config() -> dict:
                 default_cfg["symbols"] = saved["symbols"]
             if "notifications_enabled" in saved:
                 default_cfg["notifications_enabled"] = saved["notifications_enabled"]
+        except Exception:
+            pass
+    elif os.path.exists(WATCHLIST_PATH):
+        try:
+            with open(WATCHLIST_PATH, "r", encoding="utf-8") as f:
+                wl = json.load(f)
+            if isinstance(wl, list) and wl:
+                default_cfg["symbols"] = [str(s).strip().upper() for s in wl if str(s).strip()]
         except Exception:
             pass
 
@@ -1185,12 +1196,136 @@ def format_plain_telegram_message(res: dict) -> str:
     return msg.replace("\\$", "$")
 
 
+def _log_telegram_health(status: str, message: str, symbol: str = "") -> None:
+    """Telegram gönderim hatalarını kara kutuya sessizce düşmeden kaydeder."""
+    try:
+        from web.components.system_health import record_health_event
+        record_health_event(
+            "telegram_alert",
+            status,
+            "telegram_api",
+            symbol=symbol,
+            message=message[:300],
+        )
+    except Exception:
+        pass
+
+
+def is_support_touch_alert(res: dict) -> bool:
+    """Hisse dinamik Zone-1 alt bandı veya AVWAP desteğine dokunduğunda (stop kırılmamışsa) True döner."""
+    if not res or res.get("state_code") == "TEHLIKE":
+        return False
+    price = float(res.get("current_price") or 0.0)
+    active_stop = float(res.get("active_stop") or res.get("stop_level") or 0.0)
+    zone1_low = float(res.get("zone1_low") or 0.0)
+    avwap = float(res.get("avwap_support") or 0.0)
+    trigger_level = max(zone1_low, avwap)
+    if price <= 0 or trigger_level <= 0:
+        return False
+    if active_stop > 0 and price <= active_stop:
+        return False
+    return price <= trigger_level * 1.01
+
+
+def format_support_touch_message(res: dict) -> str:
+    """Evrensel dinamik destek / AVWAP dokunuşu Telegram uyarısı."""
+    sym = res["symbol"]
+    price = float(res.get("current_price") or 0.0)
+    zone1_low = float(res.get("zone1_low") or 0.0)
+    avwap = float(res.get("avwap_support") or 0.0)
+    active_stop = float(res.get("active_stop") or res.get("stop_level") or 0.0)
+    target1 = float(res.get("target1") or 0.0)
+    badge = res.get("state_badge", res.get("state_code", "İZLE"))
+    gates = res.get("gates") or []
+    gates_line = ""
+    if gates:
+        gates_line = "\n🚧 *Beklenen Şartlar:*\n" + "\n".join(f"• {g}" for g in gates) + "\n"
+    msg = (
+        f"🎯 *KRİTİK DESTEK / AVWAP DOKUNUŞU: {sym}*\n\n"
+        f"💵 *Anlık Fiyat:* ${price:.2f}\n"
+        f"📌 *Durum:* {badge}\n"
+        f"• *Zone-1 Alt Sınır:* ${zone1_low:.2f}\n"
+        f"• *AVWAP Desteği:* ${avwap:.2f}\n"
+        f"• *Kademe Stop:* ${active_stop:.2f}\n"
+        f"• *1. Hedef:* ${target1:.2f}\n"
+        f"{gates_line}\n"
+        f"💡 _Tek başına fiyat dokunuşu alım emri değildir; yeşil günlük dönüş kapanışını bekle._"
+    )
+    return msg.replace("\\$", "$")
+
+
+def format_daily_summary_message(results: list[dict], regime_code: str, vix_val: float) -> str:
+    """Günde 1 kez gönderilen kısa Alım Avcısı nabız özeti."""
+    counts: dict[str, int] = {}
+    for r in results:
+        code = str(r.get("state_code", "BEKLEMEDE"))
+        counts[code] = counts.get(code, 0) + 1
+
+    ranked = sorted(
+        results,
+        key=lambda r: (
+            1 if r.get("state_code") == "ALIM_FIRSATI" else 0,
+            1 if r.get("state_code") == "PUSUDA_IZLE" else 0,
+            int(r.get("passed_count") or 0),
+            float(r.get("rr_ratio") or 0.0),
+        ),
+        reverse=True,
+    )[:4]
+
+    lines = []
+    for r in ranked:
+        sym = r.get("symbol", "?")
+        price = float(r.get("current_price") or 0.0)
+        z1l = float(r.get("zone1_low") or 0.0)
+        z1h = float(r.get("zone1_high") or 0.0)
+        avwap = float(r.get("avwap_support") or 0.0)
+        rr = float(r.get("rr_ratio") or 0.0)
+        gates_n = len(r.get("gates") or [])
+        icon = {
+            "ALIM_FIRSATI": "🟢",
+            "PUSUDA_IZLE": "🟡",
+            "HABER_VETOSU": "⛔",
+            "TEHLIKE": "🔴",
+        }.get(r.get("state_code"), "🔵")
+        lines.append(
+            f"{icon} *{sym}* ${price:.2f} | Z1: ${z1l:.0f}-${z1h:.0f} | "
+            f"AVWAP: ${avwap:.0f} | R/R: {rr:.2f} ({gates_n} eksik)"
+        )
+
+    top_block = "\n".join(lines) if lines else "• Taranan aday bulunamadı."
+    msg = (
+        f"📊 *Günlük Alım Avcısı Özeti ({len(results)} Hisse)*\n"
+        f"🌍 *Rejim:* {regime_code} | *VIX:* {vix_val:.2f}\n\n"
+        f"• 🟢 Alım Fırsatı: *{counts.get('ALIM_FIRSATI', 0)}*\n"
+        f"• 🟡 Pusuda İzle: *{counts.get('PUSUDA_IZLE', 0)}*\n"
+        f"• ⛔ Haber Vetosu: *{counts.get('HABER_VETOSU', 0)}*\n"
+        f"• 🔵 Beklemede: *{counts.get('BEKLEMEDE', 0)}*\n"
+        f"• 🔴 Tehlike: *{counts.get('TEHLIKE', 0)}*\n\n"
+        f"🏁 *Alıma En Yakın 4 Aday:*\n{top_block}"
+    )
+    return msg.replace("\\$", "$")
+
+
+def _support_touch_cooldown_ok(prev_touch_date: str | None, today_str: str, cooldown_days: int = 3) -> bool:
+    if not prev_touch_date:
+        return True
+    try:
+        prev_d = datetime.strptime(str(prev_touch_date)[:10], "%Y-%m-%d").date()
+        curr_d = datetime.strptime(today_str, "%Y-%m-%d").date()
+        return (curr_d - prev_d).days >= cooldown_days
+    except Exception:
+        return True
+
+
 def send_telegram_message(bot_token: str, chat_id: str, text: str) -> tuple[bool, str]:
-    """Telegram üzerinden mesaj gönderir."""
+    """Telegram üzerinden mesaj gönderir; Markdown HTTP 400 hatasında düz metinle otomatik yeniden dener."""
     bot_token = (bot_token or "").strip()
     chat_id = (chat_id or "").strip()
     if not bot_token or not chat_id:
-        return False, "Telegram Bot Token veya Chat ID eksik."
+        err = "Telegram Bot Token veya Chat ID eksik."
+        print(f"[TELEGRAM ERROR] {err}")
+        _log_telegram_health("ERROR", err)
+        return False, err
 
     text = (text or "").replace("\\$", "$")
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -1204,23 +1339,51 @@ def send_telegram_message(bot_token: str, chat_id: str, text: str) -> tuple[bool
         resp = requests.post(url, json=payload, timeout=10)
         if resp.status_code == 200:
             return True, "Mesaj başarıyla Telegram'a gönderildi!"
-        return False, f"Telegram hatası ({resp.status_code}): {resp.text[:120]}"
+        if resp.status_code == 400:
+            plain_payload = {
+                "chat_id": chat_id,
+                "text": text,
+                "disable_web_page_preview": True,
+            }
+            retry_resp = requests.post(url, json=plain_payload, timeout=10)
+            if retry_resp.status_code == 200:
+                print("[TELEGRAM INFO] Markdown HTTP 400 sonrası düz metinle başarıyla gönderildi.")
+                return True, "Mesaj düz metin (fallback) olarak Telegram'a gönderildi!"
+            err = f"Telegram hatası (400 -> retry {retry_resp.status_code}): {retry_resp.text[:160]}"
+            print(f"[TELEGRAM ERROR] {err}")
+            _log_telegram_health("ERROR", err)
+            return False, err
+        err = f"Telegram hatası ({resp.status_code}): {resp.text[:160]}"
+        print(f"[TELEGRAM ERROR] {err}")
+        _log_telegram_health("ERROR", err)
+        return False, err
     except Exception as e:
-        return False, f"Bağlantı hatası: {e}"
+        err = f"Bağlantı hatası: {e}"
+        print(f"[TELEGRAM ERROR] {err}")
+        _log_telegram_health("ERROR", err)
+        return False, err
 
 
-def scan_and_notify_all(force_notify: bool = False) -> list[dict]:
+def scan_and_notify_all(force_notify: bool = False, send_daily_summary: bool = False) -> list[dict]:
     """
     Takip listesindeki tüm hisseleri tarar.
-    1) Alım Avcısı: ALIM_FIRSATI, PUSUDA_IZLE veya TEHLIKE durumuna geçenleri bildirir.
-    2) Satış & Kâr Koruma Avcısı: Portföyde açık olan veya takip edilen hisselerde
-       SIMDI_KAR_AL veya BILANCO_UYARISI oluştuğunda Telegram'a sade Türkçe bildirim gönderir.
+    1) Alım Avcısı: ALIM_FIRSATI, PUSUDA_IZLE, TEHLIKE veya HABER_VETOSU durumuna geçişleri bildirir
+       ve BEKLEMEDE dönüşlerinde durumu sessizce sıfırlayarak sonraki tekrar alarmları açar.
+    2) Evrensel Destek / AVWAP Dokunuşu: 3 günlük soğuma süresiyle kritik destek dokunuşunu bildirir.
+    3) Satış & Kâr Koruma Avcısı: SIMDI_KAR_AL veya BILANCO_UYARISI geçişlerini bildirir.
+    4) Günlük Özet (isteğe bağlı, günde 1 kez): Piyasa rejimi ve alıma en yakın 4 adayı özetler.
     """
     cfg = load_dip_config()
     symbols = cfg.get("symbols", DEFAULT_SYMBOLS)
     bot_token = cfg.get("telegram_bot_token", "")
     chat_id = cfg.get("telegram_chat_id", "")
     notify_on = cfg.get("notifications_enabled", True)
+    today_str = datetime.now().date().isoformat()
+
+    if not bot_token or not chat_id:
+        warn = "TELEGRAM_BOT_TOKEN veya TELEGRAM_CHAT_ID tanımlı değil — bildirimler gönderilemiyor!"
+        print(f"[TELEGRAM WARN] {warn}")
+        _log_telegram_health("DEGRADED", warn)
 
     prev_state = load_alert_state()
     new_state = prev_state.copy()
@@ -1276,7 +1439,8 @@ def scan_and_notify_all(force_notify: bool = False) -> list[dict]:
         results.append(res)
 
         curr_code = res["state_code"]
-        last_recorded = prev_state.get(sym, {}).get("state_code")
+        sym_prev = prev_state.get(sym, {})
+        last_recorded = sym_prev.get("state_code")
 
         should_send_dip = False
         if force_notify:
@@ -1287,14 +1451,38 @@ def scan_and_notify_all(force_notify: bool = False) -> list[dict]:
 
         if should_send_dip and bot_token and chat_id:
             msg = format_plain_telegram_message(res)
-            ok, _ = send_telegram_message(bot_token, chat_id, msg)
+            ok, send_info = send_telegram_message(bot_token, chat_id, msg)
+            print(f"[TELEGRAM {'OK' if ok else 'FAIL'}] {sym} ({curr_code}): {send_info}")
             if ok:
-                new_state[sym] = {
-                    "state_code": curr_code,
-                    "exit_code": prev_state.get(sym, {}).get("exit_code"),
-                    "price": res["current_price"],
-                    "timestamp": datetime.now().isoformat(),
-                }
+                entry = new_state.get(sym, sym_prev).copy()
+                entry["state_code"] = curr_code
+                entry["price"] = res["current_price"]
+                entry["timestamp"] = datetime.now().isoformat()
+                new_state[sym] = entry
+        elif curr_code == "BEKLEMEDE" and last_recorded != "BEKLEMEDE":
+            # Sessiz sıfırlama: hisse BEKLEMEDE'ye döndüğünde bir sonraki geçişte yeniden bildirim gitsin
+            entry = new_state.get(sym, sym_prev).copy()
+            entry["state_code"] = "BEKLEMEDE"
+            entry["price"] = res["current_price"]
+            entry["timestamp"] = datetime.now().isoformat()
+            new_state[sym] = entry
+        elif (
+            not should_send_dip
+            and notify_on
+            and bot_token
+            and chat_id
+            and is_support_touch_alert(res)
+            and _support_touch_cooldown_ok(sym_prev.get("last_support_touch_date"), today_str, cooldown_days=3)
+        ):
+            touch_msg = format_support_touch_message(res)
+            ok_t, touch_info = send_telegram_message(bot_token, chat_id, touch_msg)
+            print(f"[TELEGRAM {'OK' if ok_t else 'FAIL'}] {sym} (SUPPORT_TOUCH): {touch_info}")
+            if ok_t:
+                entry = new_state.get(sym, sym_prev).copy()
+                entry["last_support_touch_date"] = today_str
+                entry["price"] = res["current_price"]
+                entry["timestamp"] = datetime.now().isoformat()
+                new_state[sym] = entry
 
         # Satış & Kâr Koruma taraması (özellikle elde tutulan hisseler ve kâr alma noktaları için)
         exit_res = analyze_stock_exit(sym, user_pos=open_positions.get(sym))
@@ -1310,13 +1498,31 @@ def scan_and_notify_all(force_notify: bool = False) -> list[dict]:
 
             if should_send_exit and bot_token and chat_id:
                 exit_msg = format_plain_exit_telegram_message(exit_res)
-                ok_ex, _ = send_telegram_message(bot_token, chat_id, exit_msg)
+                ok_ex, ex_info = send_telegram_message(bot_token, chat_id, exit_msg)
+                print(f"[TELEGRAM {'OK' if ok_ex else 'FAIL'}] {sym} (EXIT:{curr_exit}): {ex_info}")
                 if ok_ex:
                     entry = new_state.get(sym, prev_state.get(sym, {})).copy()
                     entry["exit_code"] = curr_exit
                     entry["price"] = exit_res["current_price"]
                     entry["timestamp"] = datetime.now().isoformat()
                     new_state[sym] = entry
+            elif curr_exit not in ("SIMDI_KAR_AL", "BILANCO_UYARISI") and last_exit != curr_exit:
+                entry = new_state.get(sym, prev_state.get(sym, {})).copy()
+                entry["exit_code"] = curr_exit
+                entry["price"] = exit_res["current_price"]
+                entry["timestamp"] = datetime.now().isoformat()
+                new_state[sym] = entry
+
+    if send_daily_summary and notify_on and bot_token and chat_id and results:
+        meta = new_state.get("_meta", {}).copy()
+        if force_notify or meta.get("last_summary_date") != today_str:
+            summary_msg = format_daily_summary_message(results, regime_code, vix_val)
+            ok_sum, sum_info = send_telegram_message(bot_token, chat_id, summary_msg)
+            print(f"[TELEGRAM {'OK' if ok_sum else 'FAIL'}] DAILY_SUMMARY: {sum_info}")
+            if ok_sum:
+                meta["last_summary_date"] = today_str
+                meta["last_summary_ts"] = datetime.now().isoformat()
+                new_state["_meta"] = meta
 
     try:
         from web.components.signal_journal import evaluate_open_signals
@@ -1366,6 +1572,13 @@ def sync_and_notify_from_ui(
                     new_state[sym] = entry
                     sent_alerts.append(f"{sym} ({res['state_badge']})")
                     changed = True
+            elif curr_code == "BEKLEMEDE" and last_code != "BEKLEMEDE":
+                entry = new_state.get(sym, {}).copy()
+                entry["state_code"] = "BEKLEMEDE"
+                entry["price"] = res["current_price"]
+                entry["timestamp"] = datetime.now().isoformat()
+                new_state[sym] = entry
+                changed = True
 
     if exit_results:
         for ex in exit_results:
@@ -1383,6 +1596,13 @@ def sync_and_notify_from_ui(
                     new_state[sym] = entry
                     sent_alerts.append(f"{sym} ({ex['exit_badge']})")
                     changed = True
+            elif curr_exit not in ("SIMDI_KAR_AL", "BILANCO_UYARISI") and last_exit != curr_exit:
+                entry = new_state.get(sym, {}).copy()
+                entry["exit_code"] = curr_exit
+                entry["price"] = ex["current_price"]
+                entry["timestamp"] = datetime.now().isoformat()
+                new_state[sym] = entry
+                changed = True
 
     if changed:
         save_alert_state(new_state)

@@ -353,3 +353,219 @@ def test_mcp_snapshot_exposes_v21_telemetry():
     assert snap["news"]["news_verified"] is True
     assert snap["triple_barrier_ai"]["brier_skill_score"] == -0.1092
     assert snap["triple_barrier_ai"]["calibration_method"] == "purged_oof_isotonic"
+
+
+def test_send_telegram_message_falls_back_to_plain_text_on_markdown_400():
+    """Markdown HTTP 400 hatasında parse_mode olmadan düz metin tekrar denemeli."""
+    from unittest.mock import MagicMock
+    from web.components.dip_hunter import send_telegram_message
+
+    resp_400 = MagicMock(status_code=400, text="Bad Request: can't parse entities")
+    resp_200 = MagicMock(status_code=200, text="OK")
+    with patch("web.components.dip_hunter.requests.post", side_effect=[resp_400, resp_200]) as m_post:
+        ok, info = send_telegram_message("123:abc", "999", "Haber_basligi *bozuk")
+
+    assert ok is True
+    assert "fallback" in info.lower() or "düz metin" in info.lower()
+    assert m_post.call_count == 2
+    assert m_post.call_args_list[0].kwargs["json"].get("parse_mode") == "Markdown"
+    assert "parse_mode" not in m_post.call_args_list[1].kwargs["json"]
+
+
+def test_scan_and_notify_resets_beklemede_so_repeat_alerts_fire():
+    """Hisse BEKLEMEDE'ye geçtiğinde state sessizce sıfırlanmalı ve sonraki PUSUDA_IZLE yeniden bildirilmeli."""
+    from web.components import dip_hunter
+
+    saved_states = []
+    sent_msgs = []
+    fake_cfg = {
+        "symbols": ["MSFT"],
+        "telegram_bot_token": "tok",
+        "telegram_chat_id": "cid",
+        "notifications_enabled": True,
+    }
+    res_beklemede = {
+        "symbol": "MSFT",
+        "current_price": 490.0,
+        "daily_change_pct": 0.5,
+        "state_code": "BEKLEMEDE",
+        "state_badge": "BEKLE",
+        "zone1_low": 460.0,
+        "zone1_high": 470.0,
+        "zone2_low": 430.0,
+        "zone2_high": 440.0,
+        "avwap_support": 455.0,
+        "stop_level": 420.0,
+        "active_stop": 445.0,
+        "target1": 520.0,
+        "target2": 540.0,
+        "upside_pct": 6.1,
+        "passed_count": 5,
+        "total_checks": 8,
+        "checklist": [],
+        "gates": [],
+    }
+    res_pusu = {**res_beklemede, "state_code": "PUSUDA_IZLE", "current_price": 468.0, "passed_count": 7}
+
+    state_store = {"MSFT": {"state_code": "PUSUDA_IZLE", "price": 465.0, "timestamp": "2026-11-01T10:00:00"}}
+
+    def fake_save(st):
+        saved_states.append(dict(st))
+        state_store.clear()
+        state_store.update(st)
+
+    with (
+        patch.object(dip_hunter, "load_dip_config", return_value=fake_cfg),
+        patch.object(dip_hunter, "load_alert_state", side_effect=lambda: dict(state_store)),
+        patch.object(dip_hunter, "save_alert_state", side_effect=fake_save),
+        patch.object(dip_hunter, "analyze_stock_dip", side_effect=[res_beklemede, res_pusu]),
+        patch.object(dip_hunter, "analyze_stock_exit", return_value=None),
+        patch.object(dip_hunter, "send_telegram_message", side_effect=lambda t, c, m: (sent_msgs.append(m), (True, "OK"))[1]),
+        patch("web.components.portfolio_tracker.calculate_fifo_portfolio", return_value=({}, [])),
+        patch("web.components.investment_committee.get_market_regime_summary", return_value={"vix_val": 18.0, "regime_code": "SECICI_YATAY"}),
+        patch("web.components.signal_journal.record_signal"),
+        patch("web.components.signal_journal.evaluate_open_signals"),
+    ):
+        dip_hunter.scan_and_notify_all()
+        assert len(sent_msgs) == 0
+        assert state_store["MSFT"]["state_code"] == "BEKLEMEDE"
+
+        dip_hunter.scan_and_notify_all()
+        assert len(sent_msgs) == 1
+        assert "MSFT" in sent_msgs[0]
+        assert state_store["MSFT"]["state_code"] == "PUSUDA_IZLE"
+
+
+def test_universal_support_touch_alert_and_3day_cooldown():
+    """Evrensel destek/AVWAP dokunuşu 3 günlük soğuma süresiyle tek kez bildirilmeli."""
+    from web.components import dip_hunter
+
+    assert dip_hunter.is_support_touch_alert({
+        "state_code": "PUSUDA_IZLE",
+        "current_price": 735.0,
+        "zone1_low": 764.61,
+        "avwap_support": 732.91,
+        "active_stop": 708.16,
+    }) is True
+    assert dip_hunter.is_support_touch_alert({
+        "state_code": "TEHLIKE",
+        "current_price": 700.0,
+        "zone1_low": 764.61,
+        "avwap_support": 732.91,
+        "active_stop": 708.16,
+    }) is False
+    assert dip_hunter.is_support_touch_alert({
+        "state_code": "PUSUDA_IZLE",
+        "current_price": 700.0,
+        "zone1_low": 764.61,
+        "avwap_support": 732.91,
+        "active_stop": 708.16,
+    }) is False
+
+    sent_msgs = []
+    state_store = {"MU": {"state_code": "HABER_VETOSU", "price": 796.0}}
+    fake_cfg = {
+        "symbols": ["MU"],
+        "telegram_bot_token": "tok",
+        "telegram_chat_id": "cid",
+        "notifications_enabled": True,
+    }
+    res_touch = {
+        "symbol": "MU",
+        "current_price": 735.0,
+        "daily_change_pct": -2.1,
+        "state_code": "HABER_VETOSU",
+        "state_badge": "⛔ HABER ŞOKU",
+        "zone1_low": 764.61,
+        "zone1_high": 809.77,
+        "zone2_low": 528.94,
+        "zone2_high": 567.32,
+        "avwap_support": 732.91,
+        "stop_level": 496.26,
+        "active_stop": 708.16,
+        "target1": 933.1,
+        "target2": 1022.24,
+        "upside_pct": 27.0,
+        "passed_count": 6,
+        "total_checks": 8,
+        "checklist": [],
+        "gates": ["Dönüş onayı yok"],
+    }
+
+    with (
+        patch.object(dip_hunter, "load_dip_config", return_value=fake_cfg),
+        patch.object(dip_hunter, "load_alert_state", side_effect=lambda: dict(state_store)),
+        patch.object(dip_hunter, "save_alert_state", side_effect=lambda st: (state_store.clear(), state_store.update(st))),
+        patch.object(dip_hunter, "analyze_stock_dip", return_value=res_touch),
+        patch.object(dip_hunter, "analyze_stock_exit", return_value=None),
+        patch.object(dip_hunter, "send_telegram_message", side_effect=lambda t, c, m: (sent_msgs.append(m), (True, "OK"))[1]),
+        patch("web.components.portfolio_tracker.calculate_fifo_portfolio", return_value=({}, [])),
+        patch("web.components.investment_committee.get_market_regime_summary", return_value={"vix_val": 18.0, "regime_code": "DUZELTME_BASKISI"}),
+        patch("web.components.signal_journal.record_signal"),
+        patch("web.components.signal_journal.evaluate_open_signals"),
+    ):
+        dip_hunter.scan_and_notify_all()
+        assert len(sent_msgs) == 1
+        assert "KRİTİK DESTEK / AVWAP DOKUNUŞU: MU" in sent_msgs[0]
+        assert "last_support_touch_date" in state_store["MU"]
+
+        # Same day -> cooldown blocks duplicate touch alert
+        dip_hunter.scan_and_notify_all()
+        assert len(sent_msgs) == 1
+
+
+def test_daily_summary_message_formatting_and_once_per_day_dedup():
+    """Günlük özet mesajı en yakın adayları sıralamalı ve aynı gün yalnızca 1 kez gitmeli."""
+    from web.components import dip_hunter
+
+    sample = [
+        {"symbol": "MSFT", "state_code": "PUSUDA_IZLE", "current_price": 461.65, "zone1_low": 465.0, "zone1_high": 478.9, "avwap_support": 455.0, "rr_ratio": 4.73, "passed_count": 7, "gates": ["AI"]},
+        {"symbol": "NVDA", "state_code": "PUSUDA_IZLE", "current_price": 141.63, "zone1_low": 137.2, "zone1_high": 143.0, "avwap_support": 135.0, "rr_ratio": 2.49, "passed_count": 7, "gates": ["Dönüş", "AI"]},
+        {"symbol": "MU", "state_code": "HABER_VETOSU", "current_price": 796.6, "zone1_low": 764.6, "zone1_high": 809.8, "avwap_support": 732.9, "rr_ratio": 1.55, "passed_count": 6, "gates": ["Dönüş", "AI"]},
+    ]
+    msg = dip_hunter.format_daily_summary_message(sample, "DUZELTME_BASKISI", 17.69)
+    assert "Günlük Alım Avcısı Özeti (3 Hisse)" in msg
+    assert "DUZELTME_BASKISI" in msg
+    assert msg.index("MSFT") < msg.index("NVDA") < msg.index("MU")
+
+    sent_msgs = []
+    state_store = {"MSFT": {"state_code": "PUSUDA_IZLE"}}
+    fake_cfg = {
+        "symbols": ["MSFT"],
+        "telegram_bot_token": "tok",
+        "telegram_chat_id": "cid",
+        "notifications_enabled": True,
+    }
+    res_msft = {
+        **sample[0],
+        "current_price": 480.0,
+        "daily_change_pct": 0.1,
+        "zone2_low": 420.0,
+        "zone2_high": 430.0,
+        "stop_level": 410.0,
+        "active_stop": 450.71,
+        "target1": 513.43,
+        "target2": 530.0,
+        "upside_pct": 11.2,
+        "total_checks": 8,
+        "checklist": [],
+    }
+    with (
+        patch.object(dip_hunter, "load_dip_config", return_value=fake_cfg),
+        patch.object(dip_hunter, "load_alert_state", side_effect=lambda: dict(state_store)),
+        patch.object(dip_hunter, "save_alert_state", side_effect=lambda st: (state_store.clear(), state_store.update(st))),
+        patch.object(dip_hunter, "analyze_stock_dip", return_value=res_msft),
+        patch.object(dip_hunter, "analyze_stock_exit", return_value=None),
+        patch.object(dip_hunter, "send_telegram_message", side_effect=lambda t, c, m: (sent_msgs.append(m), (True, "OK"))[1]),
+        patch("web.components.portfolio_tracker.calculate_fifo_portfolio", return_value=({}, [])),
+        patch("web.components.investment_committee.get_market_regime_summary", return_value={"vix_val": 17.69, "regime_code": "DUZELTME_BASKISI"}),
+        patch("web.components.signal_journal.record_signal"),
+        patch("web.components.signal_journal.evaluate_open_signals"),
+    ):
+        dip_hunter.scan_and_notify_all(send_daily_summary=True)
+        assert len(sent_msgs) == 1
+        assert "Günlük Alım Avcısı Özeti" in sent_msgs[0]
+        assert "_meta" in state_store
+
+        dip_hunter.scan_and_notify_all(send_daily_summary=True)
+        assert len(sent_msgs) == 1

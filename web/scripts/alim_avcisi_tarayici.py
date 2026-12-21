@@ -5,6 +5,7 @@ takip listesindeki hisseler ucuzluk bölgesine indiğinde veya dipten dönüş
 başladığında Telegram'a anlaşılır, sade Türkçe ile bildirim gönderir.
 """
 import argparse
+from datetime import datetime, timezone
 import os
 import sys
 
@@ -18,10 +19,20 @@ from web.components.dip_hunter import scan_and_notify_all
 def main():
     parser = argparse.ArgumentParser(description="StockPredictionPro Alım Avcısı Tarayıcı")
     parser.add_argument("--force", action="store_true", help="Durum değişmese bile tüm hisseleri Telegram'a gönder")
+    parser.add_argument("--daily-summary", action="store_true", help="Günlük özet mesajını zorla gönder")
+    parser.add_argument("--auto-daily-summary", action="store_true", help="UTC 20:00 ve sonrasında günde 1 kez özet gönder")
     args = parser.parse_args()
 
-    print("=== StockPredictionPro Alım Avcısı Taraması Başladı ===")
-    results = scan_and_notify_all(force_notify=args.force)
+    if os.getenv("GITHUB_ACTIONS") == "true" and (
+        not os.getenv("TELEGRAM_BOT_TOKEN") or not os.getenv("TELEGRAM_CHAT_ID")
+    ):
+        print("[TELEGRAM ERROR] GitHub Secrets içinde TELEGRAM_BOT_TOKEN veya TELEGRAM_CHAT_ID eksik!")
+        sys.exit(1)
+
+    send_summary = bool(args.daily_summary or (args.auto_daily_summary and datetime.now(timezone.utc).hour >= 20))
+
+    print(f"=== StockPredictionPro Alım Avcısı Taraması Başladı (daily_summary={send_summary}) ===")
+    results = scan_and_notify_all(force_notify=args.force, send_daily_summary=send_summary)
     for r in results:
         print(
             f"[{r['symbol']}] Fiyat: ${r['current_price']:.2f} | "
