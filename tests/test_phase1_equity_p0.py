@@ -13,7 +13,8 @@ import pytest
 
 
 def _last_weekday():
-    d = datetime.now().date()
+    # Tamamlanmış son ABD işlem gününü (intraday açık barı dışlayarak) döndürür
+    d = datetime.now().date() - timedelta(days=1)
     while d.weekday() >= 5:
         d -= timedelta(days=1)
     return d
