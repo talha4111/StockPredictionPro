@@ -26,6 +26,12 @@ DEFAULT_SYMBOLS = [
     "MSFT", "GOOGL", "AMZN", "RKLB", "VST", "BRK-B",
 ]
 _MEMORY_ALERT_STATE: dict = {}
+_LAST_SKIP_REASON: dict[str, str] = {}
+
+
+def get_last_skip_reason(symbol: str) -> str:
+    """Son analyze_stock_dip çağrısında hissenin neden elendiğini döndürür."""
+    return _LAST_SKIP_REASON.get(str(symbol or "").strip().upper(), "")
 
 try:
     import streamlit as st
@@ -191,6 +197,7 @@ def analyze_stock_dip(
     kâr hedeflerini ve dönüş onaylarını sade Türkçe ile döndürür.
     """
     symbol = symbol.strip().upper()
+    _LAST_SKIP_REASON.pop(symbol, None)
     if vix_value is None or regime_code is None:
         try:
             from web.components.investment_committee import get_market_regime_summary
@@ -207,6 +214,12 @@ def analyze_stock_dip(
         tk = yf.Ticker(symbol)
         df_daily = tk.history(period="2y", interval="1d")
         if df_daily is None or len(df_daily) < 25:
+            if df_daily is None or len(df_daily) == 0:
+                _LAST_SKIP_REASON[symbol] = "Fiyat verisi alınamadı (sembol geçersiz veya kaynak yanıt vermedi)"
+            else:
+                _LAST_SKIP_REASON[symbol] = (
+                    f"Yetersiz geçmiş veri ({len(df_daily)}/25 işlem günü — yeni halka arz olabilir)"
+                )
             return None
 
         # Gün içi 15 dakikalık mumlar (son 5 işlem günü)
@@ -664,6 +677,7 @@ def analyze_stock_dip(
             "updated_at": datetime.now().strftime("%H:%M:%S"),
         }
     except Exception as exc:
+        _LAST_SKIP_REASON[symbol] = f"Analiz hatası: {type(exc).__name__}"
         try:
             from web.components.system_health import record_health_event
             record_health_event("dip_hunter", "ERROR", f"analyze_stock_dip başarısız: {exc}", source="dip_hunter", error=exc, symbol=symbol)

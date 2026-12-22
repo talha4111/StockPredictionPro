@@ -17,10 +17,12 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from web.components.dip_hunter import (
+    DEFAULT_SYMBOLS,
     analyze_stock_dip,
     analyze_stock_exit,
     format_plain_exit_telegram_message,
     format_plain_telegram_message,
+    get_last_skip_reason,
     load_dip_config,
     save_dip_config,
     send_telegram_message,
@@ -61,7 +63,7 @@ regime_info = get_market_regime_summary()
 regime_strip(regime_info)
 
 cfg = load_dip_config()
-symbols = cfg.get("symbols", ["MU", "COHR", "MRVL", "RKLB", "VST", "AVGO"])
+symbols = list(cfg.get("symbols", DEFAULT_SYMBOLS))
 vix_val, vix_label, _ = get_vix_status()
 
 try:
@@ -73,25 +75,61 @@ except Exception:
 c_top1, c_top2 = st.columns([2, 1])
 
 with c_top1:
-    with st.expander("➕ Takip Edilen Hisseleri Düzenle", expanded=False):
+    _pending_fb = st.session_state.pop("_dip_list_feedback", None)
+    if _pending_fb:
+        _fb_level, _fb_msg = _pending_fb
+        if _fb_level == "success":
+            st.success(_fb_msg)
+        elif _fb_level == "info":
+            st.info(_fb_msg)
+        else:
+            st.warning(_fb_msg)
+
+    with st.expander(f"➕ Takip Edilen Hisseleri Düzenle ({len(symbols)} Hisse)", expanded=False):
+        if symbols:
+            st.caption(f"Mevcut takip listesi ({len(symbols)}): {', '.join(symbols)}")
         new_sym = st.text_input(
             "Yeni Hisse Kodu Ekle (Örn: NVDA, AMD, TSLA, PLTR)",
             placeholder="Sembol yazın...",
         ).strip().upper()
         if st.button("📌 Listeye Ekle", type="primary"):
-            if new_sym and new_sym not in symbols:
+            if not new_sym:
+                st.warning("Önce geçerli bir hisse sembolü yazın (örn: NVDA).")
+            elif new_sym in symbols:
+                st.info(f"{new_sym} zaten takip listesinde.")
+            else:
                 symbols.append(new_sym)
                 cfg["symbols"] = symbols
                 save_dip_config(cfg)
-                st.success(f"{new_sym} takip listesine eklendi!")
+                try:
+                    _cached_dip_analyses.clear()
+                    _cached_exit_analyses.clear()
+                except Exception:
+                    pass
+                st.session_state["_dip_list_feedback"] = (
+                    "success",
+                    f"{new_sym} eklendi. Not: Bulut arayüzündeki eklemeler geçicidir; kalıcı takip ve Telegram botu için web/data/watchlist.json güncellenmelidir.",
+                )
                 st.rerun()
 
         if symbols:
             remove_syms = st.multiselect("Listeden Çıkarmak İstediklerinizi Seçin:", symbols)
-            if st.button("🗑️ Seçilenleri Çıkar") and remove_syms:
-                cfg["symbols"] = [s for s in symbols if s not in remove_syms]
-                save_dip_config(cfg)
-                st.rerun()
+            if st.button("🗑️ Seçilenleri Çıkar"):
+                if not remove_syms:
+                    st.warning("Önce çıkarılacak en az bir hisse seçin.")
+                else:
+                    cfg["symbols"] = [s for s in symbols if s not in remove_syms]
+                    save_dip_config(cfg)
+                    try:
+                        _cached_dip_analyses.clear()
+                        _cached_exit_analyses.clear()
+                    except Exception:
+                        pass
+                    st.session_state["_dip_list_feedback"] = (
+                        "info",
+                        f"Listeden çıkarıldı: {', '.join(remove_syms)}",
+                    )
+                    st.rerun()
 
 with c_top2:
     tg_ready = bool(cfg.get("telegram_bot_token") and cfg.get("telegram_chat_id"))
@@ -137,30 +175,42 @@ with c_top2:
 from concurrent.futures import ThreadPoolExecutor
 
 @st.cache_data(ttl=300, show_spinner=False)
-def _cached_dip_analyses(sym_tuple: tuple, vix: float, regime_code: str = "SECICI_YATAY") -> list[dict]:
+def _cached_dip_analyses(
+    sym_tuple: tuple,
+    vix: float,
+    regime_code: str = "SECICI_YATAY",
+) -> tuple[list[dict], list[dict]]:
     v_rnd = round(float(vix or 18.5), 1)
-    with ThreadPoolExecutor(max_workers=min(6, len(sym_tuple) or 1)) as ex:
-        futs = [ex.submit(analyze_stock_dip, s, vix_value=v_rnd, regime_code=regime_code) for s in sym_tuple]
-        out = []
-        for f in futs:
+    out: list[dict] = []
+    skipped: list[dict] = []
+    with ThreadPoolExecutor(max_workers=min(8, len(sym_tuple) or 1)) as ex:
+        futs = [(s, ex.submit(analyze_stock_dip, s, vix_value=v_rnd, regime_code=regime_code)) for s in sym_tuple]
+        for sym, f in futs:
             try:
-                res = f.result(timeout=25)
+                res = f.result(timeout=45)
                 if res:
                     out.append(res)
-            except Exception:
-                pass
-    return out
+                else:
+                    skipped.append({
+                        "symbol": sym,
+                        "reason": get_last_skip_reason(sym) or "Yetersiz veri veya veri alınamadı",
+                    })
+            except TimeoutError:
+                skipped.append({"symbol": sym, "reason": "Zaman aşımı (45s) — yeniden deneyin"})
+            except Exception as exc:
+                skipped.append({"symbol": sym, "reason": f"Hata: {type(exc).__name__}"})
+    return out, skipped
 
 
 @st.cache_data(ttl=300, show_spinner=False)
 def _cached_exit_analyses(sym_tuple: tuple, pos_json: str) -> list[dict]:
     pos_map = _json.loads(pos_json) if pos_json else {}
-    with ThreadPoolExecutor(max_workers=min(6, len(sym_tuple) or 1)) as ex:
+    with ThreadPoolExecutor(max_workers=min(8, len(sym_tuple) or 1)) as ex:
         futs = [ex.submit(analyze_stock_exit, s, user_pos=pos_map.get(s)) for s in sym_tuple]
         out = []
         for f in futs:
             try:
-                res = f.result(timeout=25)
+                res = f.result(timeout=45)
                 if res:
                     out.append(res)
             except Exception:
@@ -188,7 +238,7 @@ tab_buy, tab_sell, tab_journal = st.tabs([
 # =========================================================================
 with tab_buy:
     with st.spinner("Hisselerin gün içi (15 dk), günlük alım bölgeleri ve haber şoku radarı hesaplanıyor..."):
-        results = _cached_dip_analyses(
+        results, skipped = _cached_dip_analyses(
             tuple(symbols),
             float(regime_info.get("vix_val", vix_val)),
             str(regime_info.get("regime_code", "SECICI_YATAY")),
@@ -212,6 +262,9 @@ with tab_buy:
         ]),
         unsafe_allow_html=True,
     )
+    if skipped:
+        skip_lines = "\n".join(f"• **{s['symbol']}:** {s['reason']}" for s in skipped)
+        st.warning(f"Aşağıdaki {len(skipped)} hisse analiz dışı bırakıldı:\n{skip_lines}")
     st.write("")
 
     if open_positions:

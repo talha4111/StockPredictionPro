@@ -583,3 +583,33 @@ def test_daily_summary_message_formatting_and_once_per_day_dedup():
 
         dip_hunter.scan_and_notify_all(send_daily_summary=True)
         assert len(sent_msgs) == 1
+
+
+def test_dip_hunter_records_exact_skip_reason_on_short_history():
+    """25 işlem gününden kısa geçmişe sahip hisseler sessizce yutulmamalı; tam sebep kaydedilmeli."""
+    import pandas as pd
+    from unittest.mock import MagicMock
+    from web.components import dip_hunter
+
+    short_df = pd.DataFrame({
+        "Open": [100.0] * 23,
+        "High": [102.0] * 23,
+        "Low": [99.0] * 23,
+        "Close": [101.0] * 23,
+        "Volume": [1000] * 23,
+    })
+    empty_df = pd.DataFrame()
+
+    fake_short_tk = MagicMock()
+    fake_short_tk.history.return_value = short_df
+    with patch("web.components.dip_hunter.yf.Ticker", return_value=fake_short_tk):
+        res_short = dip_hunter.analyze_stock_dip("ANT", vix_value=18.0, regime_code="SECICI_YATAY")
+    assert res_short is None
+    assert "23/25" in dip_hunter.get_last_skip_reason("ANT")
+
+    fake_empty_tk = MagicMock()
+    fake_empty_tk.history.return_value = empty_df
+    with patch("web.components.dip_hunter.yf.Ticker", return_value=fake_empty_tk):
+        res_empty = dip_hunter.analyze_stock_dip("FAKE", vix_value=18.0, regime_code="SECICI_YATAY")
+    assert res_empty is None
+    assert "alınamadı" in dip_hunter.get_last_skip_reason("FAKE").lower()
