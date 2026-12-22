@@ -62,7 +62,8 @@ def build_unified_verdict(
     tp1 = float(dip.get("target1") or 0.0)
     new_low_recent = bool(dip.get("new_low_recent", False))
 
-    held = bool(brake.get("held", False))
+    portfolio_unverified = brake.get("verified") is False
+    held = bool(brake.get("held", False)) and not portfolio_unverified
     brake_blocked = held and not bool(brake.get("allowed", True))
 
     # ─── 1. ALTI ALT-MOTORUN OYLARI (TEK BAKIŞTA ÖZET ŞERİT — FAIL-CLOSED) ───
@@ -132,7 +133,9 @@ def build_unified_verdict(
     else:
         v_earn = ("📅 Bilanço", "⚪ Uzak/Yok", MUTED)
 
-    if brake_blocked:
+    if portfolio_unverified:
+        v_port = ("💼 Portföy", "⚠️ Doğrulanamadı", AMBER)
+    elif brake_blocked:
         v_port = ("💼 Portföy", f"🛑 Fren ({brake.get('lot_count', 0)} lot)", RED)
     elif held:
         v_port = ("💼 Portföy", f"🟢 Açık ({brake.get('lot_count', 0)} lot)", GREEN)
@@ -151,7 +154,13 @@ def build_unified_verdict(
         else ""
     )
     port_note = ""
-    if brake_blocked:
+    if portfolio_unverified:
+        b_reasons = "; ".join(brake.get("reasons", [])) or "Portföy verisi okunamadı"
+        port_note = (
+            f" Uyarı: Portföy kayıtları doğrulanamadı ({b_reasons}); "
+            f"ekleme yapmadan önce mevcut lotlarını manuel kontrol et."
+        )
+    elif brake_blocked:
         b_reasons = "; ".join(brake.get("reasons", []))
         port_note = (
             f" Ayrıca portföyünde zaten **{brake.get('lot_count', 0)} lot** mevcut "
@@ -218,6 +227,17 @@ def build_unified_verdict(
             f"{'; '.join(brake.get('reasons', []))}."
         )
         next_trigger_tr = "VIX 25 altına inip son alışından en az %15 aşağıda temiz fırsat oluşması (veya başka sektörde fırsat aranması)."
+
+    elif state_code == "ALIM_FIRSATI" and portfolio_unverified:
+        verdict_code = "BEKLE_PORTFOY_DOGRULANAMADI"
+        verdict_badge = "⚠️ BEKLE — PORTFÖY DOĞRULANAMADI"
+        verdict_color = AMBER
+        b_reasons = "; ".join(brake.get("reasons", [])) or "Portföy verisi okunamadı"
+        summary_tr = (
+            f"{sym} teknik ve temel kalkanlardan geçti ancak portföy kayıtları doğrulanamadı ({b_reasons}). "
+            f"Mevcut lot ve yoğunlaşma freni kontrol edilemediği için otomatik alım onayı bekletildi."
+        )
+        next_trigger_tr = "Portföy dosyasının hatasız okunması ve mevcut lot durumunun doğrulanması."
 
     elif state_code == "ALIM_FIRSATI":
         which_tier = "1. Kademe" if price >= z2_h else "2. Kademe (Derin İskonto)"

@@ -14,6 +14,12 @@ import yfinance as yf
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LOCAL_DATA_DIR = os.path.join(PROJECT_ROOT, "web", "data")
 LOCAL_FILE = os.path.join(LOCAL_DATA_DIR, "portfolio_transactions.json")
+_LAST_LOAD_STATUS: dict = {"verified": True, "source": "empty", "error": None}
+
+
+def get_last_portfolio_load_status() -> dict:
+    """Son load_transactions / calculate_fifo_portfolio çağrısının doğrulama durumunu döndürür."""
+    return dict(_LAST_LOAD_STATUS)
 
 
 def get_current_usdtry():
@@ -50,7 +56,12 @@ def load_transactions(target_user: str = None, filter_by_user: bool = True):
     İşlemleri okur ve çok kullanıcılı izolasyon kuralına göre
     sadece ilgili kullanıcının işlemlerini döndürür.
     """
+    global _LAST_LOAD_STATUS
     raw_tx = []
+    loaded_ok = False
+    source = "empty"
+    load_error = None
+
     # 1. Google Sheets bağlantısını dene (Streamlit Secrets varsa)
     try:
         import streamlit as st
@@ -73,18 +84,48 @@ def load_transactions(target_user: str = None, filter_by_user: bool = True):
                             "usdtry_kuru": float(r.get("usdtry_kuru") or get_current_usdtry()),
                             "notlar": str(r.get("notlar") or ""),
                         })
+                if raw_tx:
+                    loaded_ok = True
+                    source = "gsheets"
     except Exception:
         pass
 
     # 2. Yerel dosya fallback
-    if not raw_tx and os.path.exists(LOCAL_FILE):
-        try:
-            with open(LOCAL_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
+    if not raw_tx:
+        if os.path.exists(LOCAL_FILE):
+            try:
+                with open(LOCAL_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
                 if isinstance(data, list):
                     raw_tx = data
-        except Exception:
-            pass
+                    loaded_ok = True
+                    source = "local_json"
+                else:
+                    source = "local_json"
+                    load_error = "portfolio_transactions.json liste formatında değil"
+            except Exception as exc:
+                source = "local_json"
+                load_error = f"Portföy dosyası okunamadı ({type(exc).__name__})"
+            if load_error is not None:
+                try:
+                    from web.components.system_health import record_health_event
+                    record_health_event(
+                        "portfolio_tracker",
+                        "UNVERIFIED",
+                        "local_json",
+                        message=load_error[:300],
+                    )
+                except Exception:
+                    pass
+        else:
+            loaded_ok = True
+            source = "empty"
+
+    _LAST_LOAD_STATUS = {
+        "verified": bool(loaded_ok and load_error is None),
+        "source": source,
+        "error": load_error,
+    }
 
     # Kullanıcı Bazlı İzolasyon (Multi-Tenant Isolation)
     if filter_by_user:
@@ -170,6 +211,9 @@ def calculate_fifo_portfolio(transactions=None):
     """
     if transactions is None:
         transactions = load_transactions()
+    else:
+        global _LAST_LOAD_STATUS
+        _LAST_LOAD_STATUS = {"verified": True, "source": "in_memory", "error": None}
 
     # Tarihe, işlem tipine (aynı gün ALIS her zaman SATIS'tan önce) ve kayıt sırasına göre sırala
     indexed_tx = list(enumerate(transactions))

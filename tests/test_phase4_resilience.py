@@ -266,6 +266,35 @@ def test_unified_verdict_fail_closed_vote_chips():
     held_labels = {v["label"]: v["short"] for v in uv_held["votes"]}
     assert "Fren" in held_labels["💼 Portföy"]
 
+    # Fail-closed: FIFO okuma hatasında 'Lot Yok' yerine 'Doğrulanamadı' ve alım bekletme
+    with patch.object(ai_analyst, "calculate_fifo_portfolio", side_effect=OSError("disk locked")):
+        err_brake = ai_analyst._resolve_portfolio_brake("MU", 790.0, dip_stub)
+    assert err_brake is not None and err_brake["verified"] is False
+    uv_unv = build_unified_verdict("MU", dip_res={**dip_stub, "state_code": "ALIM_FIRSATI"}, portfolio_brake=err_brake)
+    assert uv_unv["verdict_code"] == "BEKLE_PORTFOY_DOGRULANAMADI"
+    unv_labels = {v["label"]: v["short"] for v in uv_unv["votes"]}
+    assert "Doğrulanamadı" in unv_labels["💼 Portföy"]
+
+    # Bozuk JSON dosyası -> verified=False; hiç olmayan dosya -> None ve verified=True
+    import os
+    import tempfile
+    from web.components import portfolio_tracker
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        corrupt_path = os.path.join(tmpdir, "corrupt.json")
+        with open(corrupt_path, "w", encoding="utf-8") as f:
+            f.write("{bad json")
+        with patch.object(portfolio_tracker, "LOCAL_FILE", corrupt_path):
+            corrupt_brake = ai_analyst._resolve_portfolio_brake("MU", 790.0, dip_stub)
+            assert corrupt_brake is not None and corrupt_brake["verified"] is False
+            assert portfolio_tracker.get_last_portfolio_load_status()["verified"] is False
+
+        missing_path = os.path.join(tmpdir, "missing.json")
+        with patch.object(portfolio_tracker, "LOCAL_FILE", missing_path):
+            missing_brake = ai_analyst._resolve_portfolio_brake("MU", 790.0, dip_stub)
+            assert missing_brake is None
+            assert portfolio_tracker.get_last_portfolio_load_status()["verified"] is True
+
 
 def test_telegram_formatters_active_stop_and_unverified_earnings():
     """Telegram formatlayıcılarında kademe stopu ve doğrulanamayan bilanço uyarısı açıkça yazmalı."""

@@ -31,7 +31,7 @@ from web.components.dip_hunter import (
 from web.components.investment_committee import analyze_earnings_catalyst, get_market_regime_summary
 from web.components.mobile import COMPANY_NAMES, get_vix_status
 from web.components.portfolio_risk import evaluate_buy_permission, portfolio_concentration
-from web.components.portfolio_tracker import calculate_fifo_portfolio
+from web.components.portfolio_tracker import calculate_fifo_portfolio, get_last_portfolio_load_status
 from web.components.signal_journal import journal_summary, load_journal_for_ui
 from web.components.unified_verdict import build_unified_verdict, render_vote_strip_html
 from web.components.ui import (
@@ -66,10 +66,24 @@ cfg = load_dip_config()
 symbols = list(cfg.get("symbols", DEFAULT_SYMBOLS))
 vix_val, vix_label, _ = get_vix_status()
 
+portfolio_verified = True
+portfolio_error = None
 try:
     open_positions, _ = calculate_fifo_portfolio()
-except Exception:
+    _pf_status = get_last_portfolio_load_status()
+    if _pf_status.get("verified") is False:
+        portfolio_verified = False
+        portfolio_error = _pf_status.get("error") or "Portföy verisi doğrulanamadı"
+except Exception as _pf_exc:
     open_positions = {}
+    portfolio_verified = False
+    portfolio_error = f"Portföy verisi okunamadı ({type(_pf_exc).__name__})"
+
+if not portfolio_verified:
+    st.warning(
+        f"⚠️ Portföy kayıtları doğrulanamadı ({portfolio_error}). "
+        f"Mevcut lot ve ekleme freni doğrulanamadığı için otomatik alım onayları bekletiliyor."
+    )
 
 # ─── ÜST KONTROL PANELİ: HİSSE EKLE/ÇIKAR & TELEGRAM AYARI ───
 c_top1, c_top2 = st.columns([2, 1])
@@ -318,10 +332,19 @@ with tab_buy:
         diag_info = res.get("diagnosis") or {}
 
         _brake = None
-        if sym in open_positions:
+        if not portfolio_verified:
+            _brake = {
+                "held": False,
+                "allowed": False,
+                "verified": False,
+                "reasons": [portfolio_error or "Portföy verisi doğrulanamadı"],
+                "lot_count": 0,
+            }
+        elif sym in open_positions:
             _brake = evaluate_buy_permission(
                 sym, price, open_positions, news_info, float(res.get("vix_value", vix_val))
             )
+            _brake["verified"] = True
 
         unified = build_unified_verdict(
             symbol=sym,

@@ -1259,33 +1259,66 @@ def collect_symbol_intelligence(symbol: str) -> dict:
     return intel
 
 
+def _unverified_brake(reason: str) -> dict:
+    """Portföy verisi doğrulanamadığında fail-closed fren çıktısı üretir."""
+    return {
+        "held": False,
+        "allowed": False,
+        "verified": False,
+        "reasons": [reason],
+        "last_buy_price": None,
+        "drop_from_last_buy_pct": None,
+        "lot_count": 0,
+    }
+
+
 def _resolve_portfolio_brake(
     symbol: str,
     current_price: float,
     dip_res: dict | None,
     fallback_news: dict | None = None,
 ) -> dict | None:
-    """Açık FIFO pozisyonu varsa portföy risk frenini hesaplar; hata durumunda None döner."""
+    """Açık FIFO pozisyonu varsa portföy risk frenini hesaplar; okuma hatasında verified=False döner."""
     sym = (symbol or "").strip().upper()
     if not sym:
         return None
     try:
         open_positions, _ = calculate_fifo_portfolio()
-        if sym not in (open_positions or {}):
-            return None
-        from web.components.portfolio_risk import evaluate_buy_permission
+        if sym in (open_positions or {}):
+            from web.components.portfolio_risk import evaluate_buy_permission
 
-        dip_dict = dip_res or {}
-        vix_val = float(dip_dict.get("vix_value") if dip_dict.get("vix_value") is not None else 18.5)
-        return evaluate_buy_permission(
-            sym,
-            float(current_price or 0.0),
-            open_positions,
-            dip_dict.get("news") or fallback_news,
-            vix_val,
-        )
-    except Exception:
+            dip_dict = dip_res or {}
+            vix_val = float(dip_dict.get("vix_value") if dip_dict.get("vix_value") is not None else 18.5)
+            brake = evaluate_buy_permission(
+                sym,
+                float(current_price or 0.0),
+                open_positions,
+                dip_dict.get("news") or fallback_news,
+                vix_val,
+            )
+            brake["verified"] = True
+            return brake
+        if not open_positions:
+            from web.components.portfolio_tracker import get_last_portfolio_load_status
+
+            status = get_last_portfolio_load_status()
+            if status.get("verified") is False:
+                return _unverified_brake(status.get("error") or "Portföy verisi doğrulanamadı")
         return None
+    except Exception as exc:
+        try:
+            from web.components.system_health import record_health_event
+
+            record_health_event(
+                "portfolio_brake",
+                "UNVERIFIED",
+                "fifo_portfolio",
+                symbol=sym,
+                message=str(exc)[:300],
+            )
+        except Exception:
+            pass
+        return _unverified_brake(f"Portföy verisi okunamadı ({type(exc).__name__})")
 
 
 def collect_portfolio_intelligence() -> dict:
