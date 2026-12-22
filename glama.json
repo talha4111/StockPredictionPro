@@ -4,7 +4,7 @@
     "talha4111"
   ],
   "name": "stockpredictionpro-quant",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Fail-closed quantitative equity MCP server exposing live US & BIST (.IS) technicals, Dip-Hunter staged zones with Anchored VWAP & active stops, zero-leakage 15-day Triple-Barrier ML with Brier Skill Score gating, multi-source verified earnings guardrails, macro regime (VIX/SPY/SMH), and FIFO lot tracking.",
   "type": "mcp_server",
   "status": "active",

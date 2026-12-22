@@ -27,8 +27,22 @@ if PROJECT_ROOT not in sys.path:
 
 SERVER_INFO = {
     "name": "stockpredictionpro-quant",
-    "version": "1.2.0",
+    "version": "1.2.1",
 }
+
+SERVER_INSTRUCTIONS = (
+    "Read-only quantitative equity research MCP server for US equities and BIST (.IS) "
+    "tickers; never executes trades or modifies external accounts. Recommended workflow: "
+    "1) Call get_market_regime first to establish macro posture (SPY, SMH, VIX, 10Y yield). "
+    "2) Call get_stock_quant_snapshot for technicals, Dip-Hunter staged entry/stop zones "
+    "(including Anchored VWAP and active_stop), Fail-Closed news shock veto, factor scores, "
+    "and calibrated 15-day Triple-Barrier AI probabilities (with brier_skill_score). "
+    "3) Call check_earnings_catalyst before sizing any position near earnings to audit "
+    "sell-the-news risk. 4) Call inspect_fifo_lots before recommending adds or trims on "
+    "held positions so FIFO cost-basis and tax effects are weighed. Fail-Closed rule: if "
+    "news_verified, earnings_verified, or regime_verified is false, or local_model_trusted "
+    "is false, treat upstream signals as unverified and avoid aggressive entry suggestions."
+)
 
 _READ_ONLY_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -42,19 +56,33 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_stock_quant_snapshot",
         "title": "Get Stock Quant Snapshot",
         "description": (
-            "Fetch live stock quote, moving averages (SMA20/50/200), Dip Hunter staged "
-            "entry zones (zone1/zone2/stop/targets), 15-day Triple-Barrier AI win vs. "
-            "stop-loss probability, and factor conflict checks for US or BIST (.IS) stocks."
+            "Fetch a single-ticker quantitative research snapshot for US equities or BIST (.IS) "
+            "symbols. Use this for live technicals, Dip-Hunter staged entry/stop levels, news "
+            "shock veto status, calibrated 15-day Triple-Barrier AI odds, factor scores, and "
+            "the 6-layer unified verdict. Use check_earnings_catalyst for 8-quarter earnings "
+            "history and inspect_fifo_lots for held lot-level cost basis. Returns price, "
+            "technicals (SMA20/50/200, RSI14, Fib levels), dip_hunter (zone1/zone2, "
+            "avwap_support, tier1_stop, active_stop, target1/target2), news (news_verified, "
+            "veto_active, red_events), triple_barrier_ai (win_prob_pct, brier_skill_score, "
+            "local_model_trusted), factors, factor_conflicts, and unified_verdict. Returns "
+            "valid=false with an error message when no live market data is found."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "symbol": {
                     "type": "string",
-                    "description": "Ticker symbol, e.g. AAPL, MU, COHR, MRVL, BE, NVDA, or THYAO.IS",
+                    "minLength": 1,
+                    "maxLength": 16,
+                    "description": (
+                        "Ticker symbol without broker prefix (US. and HK. prefixes are normalized). "
+                        "Use .IS suffix for BIST equities."
+                    ),
+                    "examples": ["MU", "NVDA", "MSFT", "THYAO.IS"],
                 }
             },
             "required": ["symbol"],
+            "additionalProperties": False,
         },
         "annotations": {
             "title": "Stock Quant & Dip-Hunter Snapshot",
@@ -65,19 +93,28 @@ TOOLS: list[dict[str, Any]] = [
         "name": "check_earnings_catalyst",
         "title": "Check Earnings Catalyst Guardrail",
         "description": (
-            "Pre-trade earnings guardrail: returns days until next earnings report, "
-            "pre-earnings 15-day runup, historical average post-earnings 1-day move, and "
-            "sell-the-news beat-and-drop rate so position sizing avoids earnings traps."
+            "Audit upcoming earnings risk and historical post-earnings behavior before sizing "
+            "a trade. Call alongside get_stock_quant_snapshot whenever evaluating an entry or "
+            "add; do not rely on it for technical zones or macro regime. Returns "
+            "guardrail_status (SAFE_WINDOW / CAUTION_HALF_SIZE / BLOCK_NEW_FULL_SIZE), "
+            "next_earnings_date, days_to_earnings, earnings_verified, earnings_source "
+            "(yfinance with Nasdaq fallback), pre_earnings_runup_15d_pct, "
+            "avg_abs_1d_move_pct, sell_the_news_count, and recent_quarters. Fails closed by "
+            "returning earnings_verified=false when both upstream sources fail."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "symbol": {
                     "type": "string",
-                    "description": "US stock ticker symbol, e.g. AAPL, MU, COHR, MRVL",
+                    "minLength": 1,
+                    "maxLength": 16,
+                    "description": "US stock ticker symbol to audit for upcoming earnings and historical reaction.",
+                    "examples": ["MU", "AVGO", "NVDA"],
                 }
             },
             "required": ["symbol"],
+            "additionalProperties": False,
         },
         "annotations": {
             "title": "Earnings Catalyst & Sell-the-News Audit",
@@ -88,17 +125,24 @@ TOOLS: list[dict[str, Any]] = [
         "name": "inspect_fifo_lots",
         "title": "Inspect Portfolio FIFO Lots",
         "description": (
-            "Inspect per-lot FIFO cost basis, unrealized PnL, and tax/trimming awareness "
-            "for held positions in the portfolio (instead of aggregate average cost only)."
+            "Inspect per-lot FIFO cost basis, unrealized USD and TRY PnL, and tax/trimming "
+            "awareness for currently held portfolio positions (instead of aggregate average cost "
+            "alone). Call before recommending adds, trims, or exits on an existing holding. "
+            "Returns usdtry, broker, lot_rule, open_positions (including first_fifo_lot and "
+            "all_lots with dates, quantities, FX rates, and commissions), and matching "
+            "fifo_notes. Returns an empty open_positions map when no matching holdings exist."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "symbol": {
                     "type": "string",
-                    "description": "Optional symbol filter, e.g. MU (leave empty for all holdings)",
+                    "maxLength": 16,
+                    "description": "Optional ticker filter (e.g. MU). Omit or pass empty string to return all held positions.",
+                    "examples": ["MU", ""],
                 }
             },
+            "additionalProperties": False,
         },
         "annotations": {
             "title": "Per-Lot FIFO Tax & Cost Basis Inspector",
@@ -109,12 +153,18 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_market_regime",
         "title": "Get Macro Market Regime",
         "description": (
-            "Return current macro market regime, VIX fear gauge, and risk posture "
-            "for sizing decisions."
+            "Fetch the current macro market regime across SPY, SMH, ^VIX, and ^TNX using "
+            "crumb-proof fallbacks (yfinance -> CBOE VIX CSV -> Yahoo v8 Chart). Call this "
+            "first in any multi-tool workflow to set position-sizing posture before inspecting "
+            "individual tickers. Returns regime_code, regime_badge, summary, hunter_rule, "
+            "spy_2w_ret, smh_2w_ret, vix_val, tnx_val, regime_verified, and regime_source. "
+            "Fails closed with regime_verified=false (VERI_DOGRULANAMADI) when all upstream "
+            "data sources are unavailable."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {},
+            "additionalProperties": False,
         },
         "annotations": {
             "title": "Macro Regime & VIX Risk Filter",
@@ -351,6 +401,7 @@ def _process_request(req: dict[str, Any]) -> None:
                 "protocolVersion": proto,
                 "capabilities": {"tools": {}},
                 "serverInfo": SERVER_INFO,
+                "instructions": SERVER_INSTRUCTIONS,
             },
         })
         return

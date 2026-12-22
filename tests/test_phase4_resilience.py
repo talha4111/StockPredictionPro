@@ -354,6 +354,20 @@ def test_mcp_snapshot_exposes_v21_telemetry():
     assert snap["triple_barrier_ai"]["brier_skill_score"] == -0.1092
     assert snap["triple_barrier_ai"]["calibration_method"] == "purged_oof_isotonic"
 
+    # v1.2.1 MCP metadata, instructions & strict TDQS schema checks
+    assert mcp_server.SERVER_INFO["version"] == "1.2.1"
+    assert mcp_server.SERVER_INSTRUCTIONS.strip()
+    captured = []
+    with patch.object(mcp_server, "_send", side_effect=captured.append):
+        mcp_server._process_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    assert len(captured) == 1
+    assert captured[0]["result"]["instructions"] == mcp_server.SERVER_INSTRUCTIONS
+    assert captured[0]["result"]["serverInfo"]["version"] == "1.2.1"
+    for tool in mcp_server.TOOLS:
+        assert tool["inputSchema"].get("additionalProperties") is False
+        assert tool["annotations"]["readOnlyHint"] is True
+        assert len(tool["description"]) >= 80
+
 
 def test_send_telegram_message_falls_back_to_plain_text_on_markdown_400():
     """Markdown HTTP 400 hatasında parse_mode olmadan düz metin tekrar denemeli."""
