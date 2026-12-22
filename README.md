@@ -10,7 +10,7 @@
     <a href="https://www.tencentcloud.com/act/pro/workbuddy-builder-showcase?lang=en#wb-github"><img src="https://img.shields.io/badge/Tencent_Cloud-Official_WorkBuddy_Showcase-0052D9" height="20" alt="Tencent Cloud Showcase" /></a>
     <a href="#🔐-enterprise-security--architecture"><img src="https://img.shields.io/badge/Security-PBKDF2_%2B_TOTP_2FA_%2B_WAF-0D9488" height="20" alt="Security" /></a>
     <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-22C55E" height="20" alt="License MIT" /></a>
-    <a href=".github/workflows/ci_tests.yml"><img src="https://img.shields.io/badge/Tests-190%20Passing%20(66%20Equity%20%7C%20124%20Crypto)-16A34A" height="20" alt="190 Tests Passing" /></a>
+    <a href=".github/workflows/ci_tests.yml"><img src="https://img.shields.io/badge/Tests-191%20Passing%20(67%20Equity%20CI%20%7C%20124%20Crypto)-16A34A" height="20" alt="191 Tests Passing" /></a>
   </p>
 </div>
 
@@ -41,7 +41,7 @@ In our verified live workflow (**Hy4 preview** orchestrating the local MCP tools
 
 **StockPredictionPro** is a dual-engine quantitative trading, equity research, and **Model Context Protocol (`stdio` MCP)** ecosystem combining:
 
-### ⚡ ENGINE 1: Crypto Futures Cross-Sectional Panel ML & Resilient Execution Engine (`QuantBot/`)
+### ⚡ ENGINE 1: Crypto Futures Cross-Sectional Panel ML & Resilient Execution Engine (`QuantBot/` — Private Companion Repo)
 - **Cross-Sectional Panel ML (`panel_alpha_engine.py`):** Replaces noisy per-coin overfit models with a unified **XGBoost (`0.55`) + HistGradientBoosting (`0.45`)** panel ensemble predicting `BTC-residual` forward returns (`open[t+1] → close[t+h]`, neutral rows retained). Uses **within-timestamp cross-sectional percentile ranks**, **Purged + Embargo Walk-Forward CV**, **López de Prado Sample Uniqueness** weights, **OOF Isotonic calibration**, and a strict Fail-Closed **Brier Skill Score (`BSS`)** quality gate (plus atomic hot-reload into `scanner_loop.py`).
 - **Point-in-Time Perpetual Futures Microstructure (`tarayici.py`):** Strictly backward-looking (zero look-ahead) `Funding_ZScore`, `Funding_Cum_24h`, `OI_Pct_Change`, `OI_Price_Regime`, `CVD_ZScore`, `RS_vs_BTC_12` / `RS_vs_BTC_48`, and `GK_Vol_Ratio` (Garman-Klass squeeze ratio), with **V6 availability masking** and a crypto-only universe filter excluding TradFi stock/commodity/stablecoin perps.
 - **Institutional Risk, Kill-Switch & Maker-First Execution (`risk_manager.py`, `order_engine.py`, `position_tracker.py`):**
@@ -67,7 +67,7 @@ An **11-page Streamlit FinTech & Quant Platform** for US equities (`NVDA`, `MU`,
 6. **💼 Per-Lot FIFO Tax (PPI-Indexed), HRP & FHS VaR Risk Suite (`portfolio_tracker.py`, `tax_engine.py`, `stress_test.py`, `portfolio_risk.py`):**
    - Dual-currency (**USD & TRY**) FIFO lot accounting with **official Turkish Statistical Institute Producer Price Index (PPI, 2021–2026) capital-gains cost indexing**; **EWMA (`λ=0.94`) Filtered Historical Simulation VaR/CVaR**, **López de Prado Hierarchical Risk Parity (HRP)**, multi-factor (`SPY`, `SMH`, `tail_beta`, `USD/TRY`) stress tests, and concentration brakes (`> 40%` stock / `> 60%` sector).
 7. **🛡️ Self-Healing Observability, Universal Alerts, Watchdog & CI (`system_health.py`, `health_watchdog.py`, `dip_hunter.py`, `.github/workflows/`):**
-   - **13-stock universal Zone-1/AVWAP support-touch Telegram alerts** (with Markdown HTTP 400 plain-text fallback, `BEKLEMEDE` state reset, 3-day cooldown, 4 off-minute market slots, and once-daily evening digest); central JSONL black-box error tracking, stale-scan banners, `if: failure()` Telegram alerts, automated **Dead-Man's Switch Watchdog** (`5/5` green), and **GitHub Actions CI (`66/66` Equity tests passing; `190/190` total)** — alongside the automated 5d/10d/15d `signal_journal.py` scorecard and persistent-memory `ai_analyst.py`.
+   - **13-stock universal Zone-1/AVWAP support-touch Telegram alerts** (with Markdown HTTP 400 plain-text fallback, `BEKLEMEDE` state reset, 3-day cooldown, 4 off-minute market slots, and once-daily evening digest); central JSONL black-box error tracking, stale-scan banners, `if: failure()` Telegram alerts, automated **Dead-Man's Switch Watchdog** (`5/5` green), and **GitHub Actions CI (`67/67` Equity tests passing; `191/191` total)** — alongside the automated 5d/10d/15d `signal_journal.py` scorecard and persistent-memory `ai_analyst.py`.
 
 ---
 
@@ -113,11 +113,11 @@ pip install -r requirements.txt
 
 **StockPredictionPro & QuantBot**, iki ana motordan oluşan kurumsal bir algoritmik ticaret ve finansal yapay zeka platformudur:
 
-- ⚡ **Motor 1 — Kripto Vadeli İşlemler Cross-Sectional Panel ML & Dayanıklı İcra Motoru (`QuantBot/`):** `XGBoost + HistGradientBoosting` ensemble panel modeli (BTC-residual hedef, Purged Walk-Forward CV, Sample Uniqueness, Isotonic kalibrasyon, Fail-Closed `BSS`), sıfır look-ahead perpetual mikroyapı özellikleri (`Funding_ZScore`, `OI_Price_Regime`, `CVD_ZScore`, `RS_vs_BTC`, `GK_Vol_Ratio`), **Hard Equity Kill-Switch (Force-Flatten)**, BTC-Beta (`±1.50x`) korelasyon limiti, Net-of-Cost EV kapısı + **Post-Only (`GTX`)** maker giriş, `crypto_health.py` kara kutu + WSS backoff/heartbeat ve `crypto_watchdog.py` (`4/4` yeşil, **`124/124` birim test**).
+- ⚡ **Motor 1 — Kripto Vadeli İşlemler Cross-Sectional Panel ML & Dayanıklı İcra Motoru (`QuantBot/` — Özel Eşlikçi Repo):** `XGBoost + HistGradientBoosting` ensemble panel modeli (BTC-residual hedef, Purged Walk-Forward CV, Sample Uniqueness, Isotonic kalibrasyon, Fail-Closed `BSS`), sıfır look-ahead perpetual mikroyapı özellikleri (`Funding_ZScore`, `OI_Price_Regime`, `CVD_ZScore`, `RS_vs_BTC`, `GK_Vol_Ratio`), **Hard Equity Kill-Switch (Force-Flatten)**, BTC-Beta (`±1.50x`) korelasyon limiti, Net-of-Cost EV kapısı + **Post-Only (`GTX`)** maker giriş, `crypto_health.py` kara kutu + WSS backoff/heartbeat ve `crypto_watchdog.py` (`4/4` yeşil, **`124/124` birim test**).
 - 📈 **Motor 2 — Küresel Borsa 4-Sütunlu Faktör Platformu (v3.1), Fail-Closed 6 Katmanlı Karar & Vergi/Risk Motoru (`web/`):**
   - **Tek Birleşik Nihai Karar Motoru (`unified_verdict.py`):** Fail-Closed `Haber Şoku`, çok kaynaklı `Piyasa/VIX` (CBOE CSV + Yahoo v8), sızıntısız `AI 15G` (OOF Isotonic + `BSS`), `Anchored VWAP / Chandelier Exit` destekli `Teknik/Dip`, Nasdaq yedekli `Bilanço` ve `Portföy Freni` oylarını tek hükümde birleştirir.
   - **Kurumsal Portföy Riski & Vergi (`stress_test.py`, `tax_engine.py`):** **EWMA (`λ=0.94`) FHS VaR/CVaR**, **López de Prado HRP**, resmi **TÜİK Yİ-ÜFE (2021–2026) GVK Md. 80/81** vergi motoru, `Shareholder Yield` + Novy-Marx `GP/Assets` + SEC EDGAR `companyfacts` yedeği.
-  - **Evrensel Telegram Alarm, Kara Kutu, Dead-Man's Switch & CI (`dip_hunter.py`, `system_health.py`, `health_watchdog.py`, `.github/workflows/`):** **13 hisseli** takip listesi, evrensel **Zone-1/AVWAP destek dokunuşu** alarmı (Markdown HTTP 400 düz metin yedekli, `BEKLEMEDE` sıfırlamalı, 4 sakin cron slotlu) + günlük akşam özeti, `if: failure()` Telegram alarmları ve **`66/66` GitHub Actions CI testi** (toplam **`190/190` yeşil test**).
+  - **Evrensel Telegram Alarm, Kara Kutu, Dead-Man's Switch & CI (`dip_hunter.py`, `system_health.py`, `health_watchdog.py`, `.github/workflows/`):** **13 hisseli** takip listesi, evrensel **Zone-1/AVWAP destek dokunuşu** alarmı (Markdown HTTP 400 düz metin yedekli, `BEKLEMEDE` sıfırlamalı, 4 sakin cron slotlu) + günlük akşam özeti, `if: failure()` Telegram alarmları ve **`67/67` GitHub Actions CI testi** (toplam **`191/191` yeşil test**).
 
 ---
 
@@ -131,8 +131,8 @@ pip install -r requirements.txt
 
 ```text
 StockPredictionPro/
-├── QuantBot/                            # Engine 1: Cross-Sectional Panel ML, Perpetual Microstructure, Kill-Switch, Watchdog (124 tests)
-├── .github/workflows/                   # Equity CI (66 tests), Auto Market Scan, Dip Hunter Alerts & Dead-Man's Switch Watchdog
+├── QuantBot/                            # [Private companion repo] Engine 1: Panel ML, Microstructure, Kill-Switch, Watchdog (124 local tests)
+├── .github/workflows/                   # Equity CI (67 tests), Auto Market Scan, Dip Hunter Alerts & Dead-Man's Switch Watchdog
 ├── mcp_server.py                        # Local stdio MCP Server v1.2.1 (instructions + strict schemas; WorkBuddy / Claude / Cursor)
 ├── web/                                 # Engine 2: 11-Page Streamlit Equity Quant & FinTech Platform
 │   ├── app.py                           # Multi-page application entry + WAF, TOTP 2FA & system health banners
@@ -153,7 +153,7 @@ StockPredictionPro/
 │   │   └── security_shield.py           # PBKDF2, RFC 6238 TOTP 2FA & application-layer WAF
 │   ├── scripts/                         # Scheduled scan job & health_watchdog.py
 │   └── pages/                           # 11 interactive pages (Screener, Single-Stock, Dip Hunter, AI Analyst...)
-├── tests/                               # Automated Equity unit test suite (66 tests in GitHub Actions CI)
+├── tests/                               # Automated Equity unit test suite (67 tests in GitHub Actions CI)
 ├── quantconnect_top20/                  # QuantConnect Walk-Forward validation & research pipeline
 └── requirements.txt
 ```

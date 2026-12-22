@@ -101,3 +101,6 @@ window_validate_*.err
 sektor_pe_cache.json
 sanal_kasa_*.json
 offline_cache/
+
+# ========== ÖZEL EŞLİKÇİ REPO (Ayrı yerel git reposu) ==========
+QuantBot/
