@@ -1684,6 +1684,9 @@ def _render_targeted_stock_section(intel: dict, focus: list[str], regime_info: d
     rg_s = f"%{fnd['rev_growth_yoy_pct']:+.1f}" if fnd.get("rev_growth_yoy_pct") is not None else "—"
     tgt_s = f"{cur}{fnd['analyst_target']} (+%{fnd['analyst_upside_pct']:.0f})" if fnd.get("analyst_target") and fnd.get("analyst_upside_pct") else "—"
 
+    bull_txt = ic_card["bull_case"].replace("\\$", "$")
+    base_txt = ic_card["base_case"].replace("\\$", "$")
+    bear_txt = ic_card["bear_case"].replace("\\$", "$")
     detail_lines: list[str] = [
         f"#### 📊 `{sym}` Tam Teknik, Çarpan & Algoritma Tablosu",
         "| Teknik Göstergeler | Değer | Temel & Çarpanlar | Değer | Algoritma Seviyeleri | Seviye |",
@@ -1693,9 +1696,9 @@ def _render_targeted_stock_section(intel: dict, focus: list[str], regime_info: d
         f"| **SMA 50 / 200** | {cur}{sma50:,.1f} / {cur}{sma200:,.1f} | **Yıllık Ciro Büyümesi** | {rg_s} | **İlk Hedef (TP1)** | **`{cur}{tp1:,.2f}`** (+%{upside_tp1:.1f}) |",
         f"| **Fibonacci %23.6 / %38.2** | `{cur}{fib236:,.2f}` / `{cur}{fib382:,.2f}` | **Analist Hedefi** | {tgt_s} | **Kaçış (Stop-Loss)** | **`{cur}{stop:,.2f}`** |",
         "",
-        f"* **Boğa Senaryosu:** {ic_card['bull_case'].replace('\\$', '$')}",
-        f"* **Baz Senaryo:** {ic_card['base_case'].replace('\\$', '$')}",
-        f"* **Ayı Senaryosu:** {ic_card['bear_case'].replace('\\$', '$')}",
+        f"* **Boğa Senaryosu:** {bull_txt}",
+        f"* **Baz Senaryo:** {base_txt}",
+        f"* **Ayı Senaryosu:** {bear_txt}",
     ]
     return main_lines, detail_lines
 
@@ -2255,10 +2258,14 @@ def _synthesize_institutional_body(
 
             lines.append("")
             lines.append("#### 🧭 Senaryo Haritası & Aksiyon Planı")
-            lines.append(f"* **Boğa Senaryosu:** {ic_card['bull_case'].replace('\\$', '$')}")
-            lines.append(f"* **Baz Senaryo:** {ic_card['base_case'].replace('\\$', '$')}")
-            lines.append(f"* **Ayı Senaryosu:** {ic_card['bear_case'].replace('\\$', '$')}")
-            lines.append(f"* {ic_card['invalidation_rule'].replace('\\$', '$')}")
+            bull_txt = ic_card["bull_case"].replace("\\$", "$")
+            base_txt = ic_card["base_case"].replace("\\$", "$")
+            bear_txt = ic_card["bear_case"].replace("\\$", "$")
+            inv_txt = ic_card["invalidation_rule"].replace("\\$", "$")
+            lines.append(f"* **Boğa Senaryosu:** {bull_txt}")
+            lines.append(f"* **Baz Senaryo:** {base_txt}")
+            lines.append(f"* **Ayı Senaryosu:** {bear_txt}")
+            lines.append(f"* {inv_txt}")
 
             if relevant_notes:
                 lines.append("")
