@@ -1232,6 +1232,14 @@ def collect_symbol_intelligence(symbol: str) -> dict:
 
         intel["conflicts"] = detect_factor_conflicts(sym, kalite, deger, momentum, risk_sc)
 
+        portfolio_brake = _resolve_portfolio_brake(
+            sym,
+            float(intel.get("price") or (dip_res or {}).get("current_price") or 0.0),
+            dip_res,
+            intel.get("news"),
+        )
+        intel["portfolio_brake"] = portfolio_brake
+
         try:
             from web.components.unified_verdict import build_unified_verdict
             intel["unified_verdict"] = build_unified_verdict(
@@ -1239,6 +1247,7 @@ def collect_symbol_intelligence(symbol: str) -> dict:
                 dip_res=dip_res,
                 exit_res=intel.get("exit"),
                 earnings_info=intel.get("earnings"),
+                portfolio_brake=portfolio_brake,
                 factors=intel.get("factors"),
             )
         except Exception:
@@ -1248,6 +1257,35 @@ def collect_symbol_intelligence(symbol: str) -> dict:
         pass
 
     return intel
+
+
+def _resolve_portfolio_brake(
+    symbol: str,
+    current_price: float,
+    dip_res: dict | None,
+    fallback_news: dict | None = None,
+) -> dict | None:
+    """Açık FIFO pozisyonu varsa portföy risk frenini hesaplar; hata durumunda None döner."""
+    sym = (symbol or "").strip().upper()
+    if not sym:
+        return None
+    try:
+        open_positions, _ = calculate_fifo_portfolio()
+        if sym not in (open_positions or {}):
+            return None
+        from web.components.portfolio_risk import evaluate_buy_permission
+
+        dip_dict = dip_res or {}
+        vix_val = float(dip_dict.get("vix_value") if dip_dict.get("vix_value") is not None else 18.5)
+        return evaluate_buy_permission(
+            sym,
+            float(current_price or 0.0),
+            open_positions,
+            dip_dict.get("news") or fallback_news,
+            vix_val,
+        )
+    except Exception:
+        return None
 
 
 def collect_portfolio_intelligence() -> dict:

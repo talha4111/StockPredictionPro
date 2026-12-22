@@ -16,11 +16,20 @@ if PROJECT_ROOT not in sys.path:
 from web.components.dip_hunter import scan_and_notify_all
 
 
+def should_send_auto_summary(hour_utc: int) -> bool:
+    """UTC 20:00-23:59 veya GitHub Actions gecikmesiyle 00:00-05:59 penceresine sarkan kapanis taramalarinda True doner."""
+    return hour_utc >= 20 or hour_utc < 6
+
+
 def main():
     parser = argparse.ArgumentParser(description="StockPredictionPro Alım Avcısı Tarayıcı")
     parser.add_argument("--force", action="store_true", help="Durum değişmese bile tüm hisseleri Telegram'a gönder")
     parser.add_argument("--daily-summary", action="store_true", help="Günlük özet mesajını zorla gönder")
-    parser.add_argument("--auto-daily-summary", action="store_true", help="UTC 20:00 ve sonrasında günde 1 kez özet gönder")
+    parser.add_argument(
+        "--auto-daily-summary",
+        action="store_true",
+        help="UTC 20:00-05:59 kapanış penceresinde günde 1 kez özet gönder",
+    )
     args = parser.parse_args()
 
     if os.getenv("GITHUB_ACTIONS") == "true" and (
@@ -29,7 +38,9 @@ def main():
         print("[TELEGRAM ERROR] GitHub Secrets içinde TELEGRAM_BOT_TOKEN veya TELEGRAM_CHAT_ID eksik!")
         sys.exit(1)
 
-    send_summary = bool(args.daily_summary or (args.auto_daily_summary and datetime.now(timezone.utc).hour >= 20))
+    send_summary = bool(
+        args.daily_summary or (args.auto_daily_summary and should_send_auto_summary(datetime.now(timezone.utc).hour))
+    )
 
     print(f"=== StockPredictionPro Alım Avcısı Taraması Başladı (daily_summary={send_summary}) ===")
     results = scan_and_notify_all(force_notify=args.force, send_daily_summary=send_summary)

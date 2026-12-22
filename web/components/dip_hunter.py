@@ -7,7 +7,7 @@ arındırılmış, sade ve anlaşılır Türkçe ile karar/Telegram bildirimi ü
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 import requests
@@ -1268,6 +1268,12 @@ def format_support_touch_message(res: dict) -> str:
     return msg.replace("\\$", "$")
 
 
+def _summary_trading_day(now_utc: datetime | None = None) -> str:
+    """UTC 00:00-05:59 gecikmeli kapanis kosularini ayni ABD islem gunune esler (cift ozeti engeller)."""
+    dt = now_utc or datetime.now(timezone.utc)
+    return (dt - timedelta(hours=6)).date().isoformat()
+
+
 def format_daily_summary_message(results: list[dict], regime_code: str, vix_val: float) -> str:
     """Günde 1 kez gönderilen kısa Alım Avcısı nabız özeti."""
     counts: dict[str, int] = {}
@@ -1529,12 +1535,13 @@ def scan_and_notify_all(force_notify: bool = False, send_daily_summary: bool = F
 
     if send_daily_summary and notify_on and bot_token and chat_id and results:
         meta = new_state.get("_meta", {}).copy()
-        if force_notify or meta.get("last_summary_date") != today_str:
+        summary_day_str = _summary_trading_day()
+        if force_notify or meta.get("last_summary_date") != summary_day_str:
             summary_msg = format_daily_summary_message(results, regime_code, vix_val)
             ok_sum, sum_info = send_telegram_message(bot_token, chat_id, summary_msg)
             print(f"[TELEGRAM {'OK' if ok_sum else 'FAIL'}] DAILY_SUMMARY: {sum_info}")
             if ok_sum:
-                meta["last_summary_date"] = today_str
+                meta["last_summary_date"] = summary_day_str
                 meta["last_summary_ts"] = datetime.now().isoformat()
                 new_state["_meta"] = meta
 

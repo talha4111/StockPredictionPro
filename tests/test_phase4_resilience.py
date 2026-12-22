@@ -1,7 +1,7 @@
 """Faz 4 — Güvenilirlik, Fail-Closed Kalkanı, Self-Healing & Watchdog Testleri."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -247,6 +247,24 @@ def test_unified_verdict_fail_closed_vote_chips():
     assert "Doğrulanamadı" in by_label["🗞️ Haber"]
     assert "Doğrulanamadı" in by_label["🌍 Piyasa"]
     assert "Doğrulanamadı" in by_label["📅 Bilanço"]
+
+    from web.components import ai_analyst
+
+    fake_open = {
+        "MU": {
+            "lotlar": [{"fiyat_usd": 800.0}] * 5,
+            "ortalama_fiyat_usd": 800.0,
+        }
+    }
+    with patch.object(ai_analyst, "calculate_fifo_portfolio", return_value=(fake_open, [])):
+        brake = ai_analyst._resolve_portfolio_brake("MU", 790.0, dip_stub)
+    assert brake is not None
+    assert brake["held"] is True
+    assert brake["allowed"] is False
+    assert brake["lot_count"] == 5
+    uv_held = build_unified_verdict("MU", dip_res=dip_stub, portfolio_brake=brake)
+    held_labels = {v["label"]: v["short"] for v in uv_held["votes"]}
+    assert "Fren" in held_labels["💼 Portföy"]
 
 
 def test_telegram_formatters_active_stop_and_unverified_earnings():
@@ -583,6 +601,15 @@ def test_daily_summary_message_formatting_and_once_per_day_dedup():
 
         dip_hunter.scan_and_notify_all(send_daily_summary=True)
         assert len(sent_msgs) == 1
+
+    from web.scripts.alim_avcisi_tarayici import should_send_auto_summary
+
+    for h in (20, 21, 23, 0, 1, 5):
+        assert should_send_auto_summary(h) is True
+    for h in (6, 15, 19):
+        assert should_send_auto_summary(h) is False
+    assert dip_hunter._summary_trading_day(datetime(2026, 12, 22, 21, 17, tzinfo=timezone.utc)) == "2026-12-22"
+    assert dip_hunter._summary_trading_day(datetime(2026, 12, 23, 1, 31, tzinfo=timezone.utc)) == "2026-12-22"
 
 
 def test_dip_hunter_records_exact_skip_reason_on_short_history():
