@@ -1,38 +1,90 @@
 {
   "MU": {
     "state_code": "HABER_VETOSU",
-    "exit_code": null,
-    "price": 594.39,
-    "timestamp": "2026-11-22T00:46:09.361609"
+    "exit_code": "DIPTE_SATILMAZ",
+    "price": 760.88,
+    "timestamp": "2026-12-24T20:42:08.612235",
+    "last_support_touch_date": "2026-12-24"
   },
   "COHR": {
     "state_code": "PUSUDA_IZLE",
-    "exit_code": null,
-    "price": 210.31,
-    "timestamp": "2026-10-23T17:42:12.551386"
+    "exit_code": "DIPTE_SATILMAZ",
+    "price": 246.92,
+    "timestamp": "2026-12-22T20:53:36.349161"
   },
   "MRVL": {
-    "state_code": "PUSUDA_IZLE",
-    "exit_code": null,
-    "price": 122.25,
-    "timestamp": "2026-11-22T00:46:09.691765"
+    "state_code": "HABER_VETOSU",
+    "exit_code": "DIPTE_SATILMAZ",
+    "price": 160.31,
+    "timestamp": "2026-12-22T20:53:39.146638"
   },
   "RKLB": {
     "state_code": "HABER_VETOSU",
-    "exit_code": "SIMDI_KAR_AL",
-    "price": 45.46,
-    "timestamp": "2026-11-22T00:46:09.985063"
+    "exit_code": "DIPTE_SATILMAZ",
+    "price": 56.45,
+    "timestamp": "2026-12-25T01:25:28.137754",
+    "last_support_touch_date": "2026-12-25"
   },
   "VST": {
     "state_code": "PUSUDA_IZLE",
-    "exit_code": "SIMDI_KAR_AL",
-    "price": 140.15,
-    "timestamp": "2026-10-23T17:42:15.591308"
+    "exit_code": "KARI_KORU_TUT",
+    "price": 148.8800048828125,
+    "timestamp": "2026-12-25T20:37:17.626826"
   },
   "AVGO": {
+    "state_code": "BEKLEMEDE",
+    "exit_code": "SIMDI_KAR_AL",
+    "price": 398.3500061035156,
+    "timestamp": "2026-12-24T20:42:15.926651"
+  },
+  "NVDA": {
+    "state_code": "HABER_VETOSU",
+    "price": 141.83,
+    "timestamp": "2026-12-25T20:36:54.953853",
+    "exit_code": "DIPTE_SATILMAZ"
+  },
+  "TSM": {
     "state_code": "PUSUDA_IZLE",
-    "price": 304.17,
-    "timestamp": "2026-11-22T01:32:59.382228",
-    "exit_code": "SIMDI_KAR_AL"
+    "price": 348.84,
+    "timestamp": "2026-12-25T01:25:09.919477",
+    "exit_code": "DIPTE_SATILMAZ",
+    "last_support_touch_date": "2026-12-25"
+  },
+  "VRT": {
+    "state_code": "PUSUDA_IZLE",
+    "price": 186.09,
+    "timestamp": "2026-12-25T01:25:18.672099",
+    "exit_code": "DIPTE_SATILMAZ",
+    "last_support_touch_date": "2026-12-25"
+  },
+  "MSFT": {
+    "state_code": "HABER_VETOSU",
+    "price": 466.81,
+    "timestamp": "2026-12-25T01:25:21.544625",
+    "exit_code": "DIPTE_SATILMAZ",
+    "last_support_touch_date": "2026-12-25"
+  },
+  "GOOGL": {
+    "state_code": "PUSUDA_IZLE",
+    "price": 292.989990234375,
+    "timestamp": "2026-12-25T20:37:10.943977",
+    "exit_code": "KARI_KORU_TUT",
+    "last_support_touch_date": "2026-12-23"
+  },
+  "AMZN": {
+    "state_code": "HABER_VETOSU",
+    "price": 274.30999755859375,
+    "timestamp": "2026-12-25T20:37:13.237826",
+    "exit_code": "KARI_KORU_TUT"
+  },
+  "BRK-B": {
+    "state_code": "PUSUDA_IZLE",
+    "price": 587.458984375,
+    "timestamp": "2026-12-25T20:37:19.709739",
+    "exit_code": "KARI_KORU_TUT"
+  },
+  "_meta": {
+    "last_summary_date": "2026-12-25",
+    "last_summary_ts": "2026-12-25T20:37:20.558038"
   }
 }
