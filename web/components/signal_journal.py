@@ -28,7 +28,10 @@ except Exception:
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_JOURNAL_PATH = os.path.join(PROJECT_ROOT, "web", "data", "signal_journal.json")
 JOURNAL_PATH = os.environ.get("SIGNAL_JOURNAL_PATH") or DEFAULT_JOURNAL_PATH
-REMOTE_URL = "https://raw.githubusercontent.com/talha4111/StockPredictionPro/alert-state/web/data/signal_journal.json"
+REMOTE_URL = (
+    os.environ.get("SIGNAL_JOURNAL_REMOTE_URL")
+    or "https://raw.githubusercontent.com/talha4111/StockPredictionPro/alert-state/web/data/signal_journal.json"
+)
 
 
 def _resolve_path(path: str | None = None) -> str:

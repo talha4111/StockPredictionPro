@@ -122,7 +122,7 @@ with c_top1:
                     pass
                 st.session_state["_dip_list_feedback"] = (
                     "success",
-                    f"{new_sym} eklendi. Not: Bulut arayüzündeki eklemeler geçicidir; kalıcı takip ve Telegram botu için web/data/watchlist.json güncellenmelidir.",
+                    f"{new_sym} eklendi. Not: Bulut arayüzündeki eklemeler geçicidir; kalıcı takip ve Telegram botu için WATCHLIST_SYMBOLS (Secrets/Actions Variable) veya web/data/watchlist.json güncellenmelidir.",
                 )
                 st.rerun()
 

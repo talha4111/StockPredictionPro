@@ -266,9 +266,13 @@ with tab_chat:
     sess_id = active_session.get("id", "s")
 
     if not messages:
+        _u = st.session_state.get("user") or {}
+        _uname = str(_u.get("username") or "").strip()
+        _greet_name = "Talha" if _uname.lower() in ("talha", "talha6641") else (_uname.title() if _uname else "Hoş Geldin")
+        _greet_lead = f"Selam {_greet_name}!" if _uname else "Selam!"
         with st.chat_message("assistant", avatar="🧠"):
             st.markdown(
-                "Selam Talha! 👋 Ben **StockPredictionPro AI Stratejist**'in.\n\n"
+                f"{_greet_lead} 👋 Ben **StockPredictionPro AI Stratejist**'in.\n\n"
                 "Benimle normal sohbet edebilir, kavramsal finans soruları sorabilir ya da istediğin ABD / BIST hissesini analiz ettirebilirsin. "
                 "Ben sadece gerçekten ihtiyaç duyduğumda canlı piyasa, bilanço veya FIFO araçlarını çalıştırıyorum."
             )

@@ -415,6 +415,12 @@ def test_mcp_snapshot_exposes_v21_telemetry():
         assert tool["annotations"]["readOnlyHint"] is True
         assert len(tool["description"]) >= 80
 
+    # Fork-dostu dinamik AI Analist selamlaması (sabit isim sızmamalı)
+    from web.components import ai_analyst
+
+    greet = ai_analyst._synthesize_small_talk_response("selam", {"user_profile": {"name": "Mehmet"}})
+    assert "Mehmet" in greet and "Talha" not in greet
+
 
 def test_send_telegram_message_falls_back_to_plain_text_on_markdown_400():
     """Markdown HTTP 400 hatasında parse_mode olmadan düz metin tekrar denemeli."""
@@ -639,6 +645,15 @@ def test_daily_summary_message_formatting_and_once_per_day_dedup():
         assert should_send_auto_summary(h) is False
     assert dip_hunter._summary_trading_day(datetime(2026, 12, 22, 21, 17, tzinfo=timezone.utc)) == "2026-12-22"
     assert dip_hunter._summary_trading_day(datetime(2026, 12, 23, 1, 31, tzinfo=timezone.utc)) == "2026-12-22"
+
+    # Fork-dostu WATCHLIST_SYMBOLS env override (watchlist.json'a dokunmadan)
+    import os as _os
+    with (
+        patch.dict(_os.environ, {"WATCHLIST_SYMBOLS": "aapl, msft; NVDA, AAPL"}),
+        patch.object(dip_hunter, "CONFIG_PATH", "__nonexistent_dip_cfg__.json"),
+    ):
+        cfg_env = dip_hunter.load_dip_config()
+    assert cfg_env["symbols"] == ["AAPL", "MSFT", "NVDA"]
 
 
 def test_dip_hunter_records_exact_skip_reason_on_short_history():

@@ -12,6 +12,17 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Ping Streamlit Cloud App
+        env:
+          STREAMLIT_APP_URL: ${{ vars.STREAMLIT_APP_URL }}
+          REPO_NAME: ${{ github.repository }}
         run: |
-          curl -s -L --max-time 15 "https://stockpredictionpro-fejlhzqeqvphuetsafqnun.streamlit.app" > /dev/null || true
+          TARGET_URL="${STREAMLIT_APP_URL}"
+          if [ -z "${TARGET_URL}" ] && [ "${REPO_NAME}" = "talha4111/StockPredictionPro" ]; then
+            TARGET_URL="https://stockpredictionpro-fejlhzqeqvphuetsafqnun.streamlit.app"
+          fi
+          if [ -z "${TARGET_URL}" ]; then
+            echo "STREAMLIT_APP_URL variable tanimli degil; fork ping adimi atlandi."
+            exit 0
+          fi
+          curl -s -L --max-time 15 "${TARGET_URL}" > /dev/null || true
           echo "Ping tamamlandi - Streamlit Cloud uyanik tutuldu."

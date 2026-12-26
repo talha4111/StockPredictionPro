@@ -45,6 +45,12 @@ WATCHLIST_PATH = os.path.join(PROJECT_ROOT, "web", "data", "watchlist.json")
 
 
 def load_watchlist():
+    try:
+        cfg_syms = load_dip_config().get("symbols")
+        if isinstance(cfg_syms, list) and cfg_syms:
+            return [str(s).upper().strip() for s in cfg_syms if str(s).strip()]
+    except Exception:
+        pass
     if os.path.exists(WATCHLIST_PATH):
         try:
             with open(WATCHLIST_PATH, "r", encoding="utf-8") as f:

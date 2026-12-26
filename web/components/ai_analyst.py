@@ -207,6 +207,30 @@ def _init_ai_db():
         pass
 
 
+def _resolve_active_identity(memory_data: dict | None = None) -> tuple[str, str]:
+    """Oturumdaki kullanıcıya göre (görünen_ad, kullanıcı_adı) döndürür; fork kurulumlarda sabit isim kullanmaz."""
+    username = ""
+    try:
+        import streamlit as st
+        user = st.session_state.get("user")
+        if isinstance(user, dict) and user.get("username"):
+            username = str(user["username"]).strip()
+    except Exception:
+        pass
+
+    if username:
+        low = username.lower()
+        display = "Talha" if low in ("talha", "talha6641") else username.title()
+        return display, low
+
+    profile = (memory_data or {}).get("user_profile", {}) if isinstance(memory_data, dict) else {}
+    saved_name = str(profile.get("name") or "").strip()
+    saved_user = str(profile.get("username") or "").strip().lower()
+    if saved_name:
+        return saved_name, saved_user or "user"
+    return "Yatırımcı", saved_user or "user"
+
+
 def load_ai_memory() -> dict:
     """Kalıcı yatırımcı hafızasını JSON (veya SQLite yedeğinden) yükler."""
     _init_ai_db()
@@ -220,11 +244,12 @@ def load_ai_memory() -> dict:
         except Exception:
             pass
 
+    display_name, username = _resolve_active_identity()
     # Varsayılan kurumsal hafıza
     default_mem = {
         "user_profile": {
-            "name": "Talha",
-            "username": "talha6641",
+            "name": display_name,
+            "username": username,
             "broker": "Midas (ABD Borsaları & BIST)",
             "commission_usd": 1.5,
             "lot_rule": "FIFO (First-In, First-Out: Satışta en eski lot ilk satılır)",
@@ -1777,14 +1802,15 @@ def _render_targeted_stock_section(intel: dict, focus: list[str], regime_info: d
 def _synthesize_small_talk_response(user_query: str, memory_data: dict) -> str:
     """Selamlaşma, teşekkür veya yetenek sorularına hisse raporu dökmeden doğal yanıt verir."""
     q_low = user_query.lower().strip()
+    display_name, _ = _resolve_active_identity(memory_data)
     if any(k in q_low for k in ["teşekkür", "tesekkur", "sağol", "sagol", "eyvallah", "eyv"]):
-        return "Rica ederim Talha! Aklına takılan bir hisse, piyasa sorusu ya da portföy kontrolü olursa buradayım."
+        return f"Rica ederim {display_name}! Aklına takılan bir hisse, piyasa sorusu ya da portföy kontrolü olursa buradayım."
     if any(k in q_low for k in ["görüşürüz", "gorusuruz", "iyi akşamlar", "iyi aksamlar", "iyi geceler"]):
-        return "Görüşürüz Talha! Piyasalar veya hisselerle ilgili ne zaman bakmak istersen yazabilirsin."
+        return f"Görüşürüz {display_name}! Piyasalar veya hisselerle ilgili ne zaman bakmak istersen yazabilirsin."
     if any(k in q_low for k in ["nasılsın", "nasilsin", "naber", "ne haber", "nasıl gidiyor", "nasil gidiyor", "napıyorsun", "napiyorsun"]):
         return (
-            "İyiyim Talha, sistemler hazır! Piyasa rejimi, takip listendeki hisseler (`MU`, `COHR`, `MRVL`, `AVGO`, `SARAE.IS`), "
-            "bilançolar ya da Midas FIFO portföyün hakkında neye bakalım?"
+            f"İyiyim {display_name}, sistemler hazır! Piyasa rejimi, takip listendeki hisseler, "
+            "bilançolar ya da FIFO portföyün hakkında neye bakalım?"
         )
     if any(k in q_low for k in ["ne yapabiliyorsun", "neler yapabiliyorsun", "neler yapabilirsin", "sen kimsin", "nasıl çalışıyorsun", "nasil calisiyorsun", "hangi araçların var", "kendini tanıt", "yardım", "yardim"]):
         notes_cnt = len(memory_data.get("memory_notes", []))
@@ -1799,7 +1825,7 @@ def _synthesize_small_talk_response(user_query: str, memory_data: dict) -> str:
             "Doğrudan **\"MU bugün nasıl?\"**, **\"piyasa ne durumda?\"** ya da **\"RSI 30 ne demek?\"** gibi istediğin şekilde sorabilirsin."
         )
     return (
-        "Selam Talha! 👋 Hoş geldin. Bugün hangi hisseye, piyasa durumuna ya da portföyüne bakalım? "
+        f"Selam {display_name}! 👋 Hoş geldin. Bugün hangi hisseye, piyasa durumuna ya da portföyüne bakalım? "
         "İstersen genel bir konu hakkında da sohbet edebiliriz."
     )
 
@@ -1844,8 +1870,9 @@ def _synthesize_institutional_response(
     valid_intels = [intel_map[s] for s in symbols if s in intel_map and intel_map[s].get("valid")]
 
     if intent == "GENERAL_QA" and not valid_intels:
+        display_name, _ = _resolve_active_identity(memory_data)
         return (
-            "Sorunu gördüm Talha — şu an **Bulut LLM (Gemini / Groq / OpenAI)** aktif olmadığı için açık uçlu genel sohbet yerine "
+            f"Sorunu gördüm {display_name} — şu an **Bulut LLM (Gemini / Groq / OpenAI)** aktif olmadığı için açık uçlu genel sohbet yerine "
             "canlı quant modülleriyle çalışıyorum.\n\n"
             "* **İstersen ⚙️ `AI Motoru Ayarları` sekmesinden** (veya Streamlit Secrets'tan) Gemini / Groq anahtarını ekleyebilirsin; o zaman sohbet ve kavramsal finans sorularını tam akıllı LLM olarak yanıtlarım.\n"
             "* Ya da **\"MU bugün nasıl?\"**, **\"piyasa ne durumda?\"**, **\"Midas FIFO portföyümü özetle\"** gibi doğrudan bir hisse veya piyasa sorusu sorabilirsin."
@@ -2747,9 +2774,10 @@ def _build_agent_system_prompt(memory_data: dict) -> str:
     ]
     notes_txt = "\n".join(notes_lines) if notes_lines else "Henüz kayıtlı not yok."
 
+    display_name, _ = _resolve_active_identity(memory_data)
     return (
         f"Sen StockPredictionPro platformunun kıdemli yapay zeka borsa stratejistisin. Bugün tarih: {today_str}.\n"
-        f"Konuştuğun kişi: {profile.get('name', 'Talha')} | Aracı kurum: {profile.get('broker', 'Midas')} | "
+        f"Konuştuğun kişi: {display_name} | Aracı kurum: {profile.get('broker', 'Midas')} | "
         f"Lot kuralı: {profile.get('lot_rule', 'FIFO')}.\n\n"
         "DAVRANIŞ KURALLARIN (ÇOK ÖNEMLİ):\n"
         "1. Önce kullanıcının mesajının amacını anla:\n"

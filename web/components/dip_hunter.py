@@ -43,6 +43,33 @@ except Exception:
         return _wrap
 
 
+def _parse_watchlist_override() -> list[str]:
+    """WATCHLIST_SYMBOLS ortam degiskeni veya Streamlit secrets uzerinden takip listesi okur."""
+    raw = os.environ.get("WATCHLIST_SYMBOLS", "").strip()
+    if not raw:
+        try:
+            import streamlit as st
+            if hasattr(st, "secrets"):
+                sec_val = st.secrets.get("WATCHLIST_SYMBOLS")
+                if not sec_val and "watchlist" in st.secrets:
+                    sec_val = st.secrets["watchlist"].get("symbols")
+                if isinstance(sec_val, (list, tuple)):
+                    raw = ",".join(str(x) for x in sec_val)
+                elif sec_val:
+                    raw = str(sec_val)
+        except Exception:
+            pass
+    if not raw:
+        return []
+    tokens = raw.replace(";", ",").replace("\n", ",").split(",")
+    cleaned: list[str] = []
+    for tok in tokens:
+        sym = tok.strip().upper()
+        if sym and sym not in cleaned:
+            cleaned.append(sym)
+    return cleaned
+
+
 def load_dip_config() -> dict:
     """Takip edilen hisseleri ve Telegram ayarlarını güvenli şekilde yükler."""
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -52,6 +79,7 @@ def load_dip_config() -> dict:
         "telegram_chat_id": os.environ.get("TELEGRAM_CHAT_ID", ""),
         "notifications_enabled": True,
     }
+    env_symbols = _parse_watchlist_override()
     if os.path.exists(CONFIG_PATH):
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
@@ -62,6 +90,8 @@ def load_dip_config() -> dict:
                 default_cfg["notifications_enabled"] = saved["notifications_enabled"]
         except Exception:
             pass
+    elif env_symbols:
+        default_cfg["symbols"] = env_symbols
     elif os.path.exists(WATCHLIST_PATH):
         try:
             with open(WATCHLIST_PATH, "r", encoding="utf-8") as f:
