@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   full_scan:
+    if: github.repository == 'talha4111/StockPredictionPro' || github.event_name == 'workflow_dispatch' || vars.ENABLE_FULL_SCAN == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

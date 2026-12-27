@@ -38,15 +38,61 @@ def get_current_usdtry():
     return 49.15
 
 
+def _clean_cell_str(val, default: str = "") -> str:
+    """Pandas NaN / None / bos hucre degerlerini guvenle temiz metne cevirir."""
+    if val is None:
+        return default
+    try:
+        if pd.isna(val):
+            return default
+    except Exception:
+        pass
+    txt = str(val).strip()
+    if not txt or txt.lower() == "nan":
+        return default
+    return txt
+
+
+def _clean_cell_float(val, default: float = 0.0) -> float:
+    """Pandas NaN / None / gecersiz sayisal hucreleri guvenle float'a cevirir."""
+    if val is None:
+        return default
+    try:
+        if pd.isna(val):
+            return default
+        fval = float(val)
+        return default if pd.isna(fval) else fval
+    except Exception:
+        return default
+
+
 def get_current_user_name():
-    """Oturum açmış güncel kullanıcının adını döndürür."""
+    """Oturum açmış güncel kullanıcının (veya yapılandırılmış yönetici hesabının) adını döndürür."""
     try:
         import streamlit as st
         user = st.session_state.get("user")
-        if user and isinstance(user, dict):
-            return user.get("username", "talha6641")
+        if user and isinstance(user, dict) and user.get("username"):
+            return str(user["username"]).strip().lower()
     except Exception:
         pass
+
+    env_user = os.environ.get("ADMIN_USERNAME", "").strip().lower()
+    if env_user:
+        return env_user
+
+    try:
+        import streamlit as st
+        if hasattr(st, "secrets"):
+            sec_u = None
+            if "auth" in st.secrets:
+                sec_u = st.secrets["auth"].get("admin_username")
+            elif "admin_username" in st.secrets:
+                sec_u = st.secrets.get("admin_username")
+            if sec_u and str(sec_u).strip():
+                return str(sec_u).strip().lower()
+    except Exception:
+        pass
+
     return "talha6641"
 
 
@@ -62,6 +108,8 @@ def load_transactions(target_user: str = None, filter_by_user: bool = True):
     source = "empty"
     load_error = None
 
+    default_owner = (target_user or get_current_user_name()).strip().lower() or "talha6641"
+
     # 1. Google Sheets bağlantısını dene (Streamlit Secrets varsa)
     try:
         import streamlit as st
@@ -71,18 +119,20 @@ def load_transactions(target_user: str = None, filter_by_user: bool = True):
             if df is not None and not df.empty:
                 records = df.to_dict(orient="records")
                 for r in records:
-                    if r.get("sembol"):
+                    sym_clean = _clean_cell_str(r.get("sembol")).upper()
+                    if sym_clean:
+                        fx_val = _clean_cell_float(r.get("usdtry_kuru"), 0.0)
                         raw_tx.append({
-                            "id": str(r.get("id") or uuid.uuid4().hex[:8]),
-                            "user": str(r.get("user") or "talha6641").lower(),
-                            "tarih": str(r.get("tarih") or datetime.now().strftime("%Y-%m-%d")),
-                            "sembol": str(r.get("sembol")).upper().strip(),
-                            "islem_tipi": str(r.get("islem_tipi") or "ALIS").upper(),
-                            "adet": float(r.get("adet") or 0),
-                            "fiyat_usd": float(r.get("fiyat_usd") or 0),
-                            "komisyon_usd": float(r.get("komisyon_usd") or 1.50),
-                            "usdtry_kuru": float(r.get("usdtry_kuru") or get_current_usdtry()),
-                            "notlar": str(r.get("notlar") or ""),
+                            "id": _clean_cell_str(r.get("id"), uuid.uuid4().hex[:8]),
+                            "user": _clean_cell_str(r.get("user"), default_owner).lower(),
+                            "tarih": _clean_cell_str(r.get("tarih"), datetime.now().strftime("%Y-%m-%d"))[:10],
+                            "sembol": sym_clean,
+                            "islem_tipi": _clean_cell_str(r.get("islem_tipi"), "ALIS").upper(),
+                            "adet": _clean_cell_float(r.get("adet"), 0.0),
+                            "fiyat_usd": _clean_cell_float(r.get("fiyat_usd"), 0.0),
+                            "komisyon_usd": _clean_cell_float(r.get("komisyon_usd"), 1.50),
+                            "usdtry_kuru": fx_val if fx_val > 0 else get_current_usdtry(),
+                            "notlar": _clean_cell_str(r.get("notlar"), ""),
                         })
                 if raw_tx:
                     loaded_ok = True
@@ -129,11 +179,14 @@ def load_transactions(target_user: str = None, filter_by_user: bool = True):
 
     # Kullanıcı Bazlı İzolasyon (Multi-Tenant Isolation)
     if filter_by_user:
-        active_u = (target_user or get_current_user_name()).lower()
+        active_u = (target_user or get_current_user_name()).strip().lower()
         return [
-            t for t in raw_tx 
-            if t.get("user", "talha6641").lower() == active_u 
-            or (active_u in ("talha", "talha6641") and t.get("user", "talha6641").lower() in ("talha", "talha6641"))
+            t for t in raw_tx
+            if _clean_cell_str(t.get("user"), default_owner).lower() == active_u
+            or (
+                active_u in ("talha", "talha6641")
+                and _clean_cell_str(t.get("user"), default_owner).lower() in ("talha", "talha6641")
+            )
         ]
 
     return raw_tx

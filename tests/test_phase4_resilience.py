@@ -295,6 +295,26 @@ def test_unified_verdict_fail_closed_vote_chips():
             assert missing_brake is None
             assert portfolio_tracker.get_last_portfolio_load_status()["verified"] is True
 
+    # Google Sheets NaN temizligi, ADMIN_USERNAME fallback ve requirements senkronu
+    assert portfolio_tracker._clean_cell_str(float("nan"), "mehmet") == "mehmet"
+    assert portfolio_tracker._clean_cell_float(float("nan"), 1.50) == 1.50
+    with patch.dict(os.environ, {"ADMIN_USERNAME": "Mehmet"}):
+        assert portfolio_tracker.get_current_user_name() == "mehmet"
+
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root_dir, "requirements.txt"), encoding="utf-8") as rf:
+        root_reqs = [ln.strip() for ln in rf if ln.strip() and not ln.startswith("#")]
+    with open(os.path.join(root_dir, "web", "requirements.txt"), encoding="utf-8") as wf:
+        web_reqs = [ln.strip() for ln in wf if ln.strip() and not wf.name.endswith("__") and not ln.startswith("#")]
+    assert root_reqs == web_reqs
+    assert any(ln.startswith("curl_cffi") for ln in web_reqs)
+    assert any(ln.startswith("lxml") for ln in web_reqs)
+    assert any(ln.startswith("pillow") for ln in web_reqs)
+
+    with open(os.path.join(root_dir, "web", "data", "dip_alert_state.json"), encoding="utf-8") as sf:
+        import json as _json
+        assert _json.load(sf) == {}
+
 
 def test_telegram_formatters_active_stop_and_unverified_earnings():
     """Telegram formatlayıcılarında kademe stopu ve doğrulanamayan bilanço uyarısı açıkça yazmalı."""
